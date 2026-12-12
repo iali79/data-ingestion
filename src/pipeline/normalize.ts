@@ -66,10 +66,19 @@ const MONTH_DATE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june
  */
 const SHORT_MONTH_DATE = /\b(\d{1,2})[-\s./](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[-\s./,]*'?((?:19|20)\d{2}|\d{2})(?![\d,])/giu;
 const NUMERIC_DATE = /\b(\d{1,2})[./-](\d{1,2})[./-]((?:19|20)\d{2})\b/gu;
+/**
+ * "Sep-30, 2024": the day joined to the month by a hyphen. Only with a four-digit year after it,
+ * since "Jul-24" alone is as likely July 2024 as July 24.
+ */
+const HYPHEN_MONTH_DATE = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([a-z]*\.?)-(\d{1,2}),?\s*((?:19|20)\d{2})(?![\d,])/giu;
+/** "March 31,2024", "SEPTEMBER 30 ,2024": the year glued to the day's comma, which the year pattern (no comma before) would not read. */
+const GLUED_YEAR = /\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d{1,2})\s*,((?:19|20)\d{2})(?![\d,])/giu;
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 export function expandShortDates(text: string): string {
   return text
+    .replace(HYPHEN_MONTH_DATE, (_whole, month: string, rest: string, day: string, year: string) => `${month}${rest} ${day}, ${year}`)
+    .replace(GLUED_YEAR, (_whole, monthDay: string, year: string) => `${monthDay}, ${year}`)
     .replace(SHORT_MONTH_DATE, (whole, day: string, month: string, year: string) => {
       const index = MONTHS.indexOf(month.toLowerCase().slice(0, 3));
       if (index < 0 || Number(day) < 1 || Number(day) > 31) return whole;
@@ -88,6 +97,17 @@ export function expandShortDates(text: string): string {
  */
 const MONTH_NAME = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
 const MONTH_RANGE = new RegExp(`\\b${MONTH_NAME}(?:\\s*,?\\s*(?:19|20)\\d{2})?\\s*(?:-|–|—|\\bto\\b)\\s*${MONTH_NAME}(?![a-z])`, 'iu');
+/**
+ * C10 with days: "July 1 to September 30", "January 01 to March 31, 2025", "October 01 to 31st
+ * March". The end day may precede its month ("to 30,September").
+ */
+const DAY_RANGE = new RegExp(
+  `\\b${MONTH_NAME}\\s*(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?\\s*(?:,?\\s*(?:19|20)\\d{2})?\\s*(?:-|–|—|\\bto\\b)\\s*(?:(\\d{1,2})(?:st|nd|rd|th)?\\s*,?\\s*${MONTH_NAME}|${MONTH_NAME}(?:\\s*(\\d{1,2})(?!\\d))?)(?![a-z])`,
+  'iu',
+);
+/** A month and year with no day: "September 2024", "Sep, 2024", "Dec 2023". */
+const MONTH_YEAR = new RegExp(`\\b${MONTH_NAME}\\s*,?\\s*(?:19|20)\\d{2}(?![\\d,])`, 'iu');
+const MONTH_BEFORE_YEAR = new RegExp(`\\b${MONTH_NAME}(?=\\s*,?\\s*(?:19|20)\\d{2}(?![\\d,]))`, 'iu');
 const PERIOD_PHRASE = /\b(three|3)[-\s]months?\b|\bquarter\b|\b(six|6)[-\s]months?\b|\bhalf[-\s]?year|\b(nine|9)[-\s]months?\b|\b(twelve|12)[-\s]months?\b|\byear\s+ended\b/iu;
 const NOTE_REF = /^\d{1,2}(?:\.\d{1,2}){0,2}(?:\s*[&,]\s*\d{1,2}(?:\.\d{1,2}){0,2})*$/u;
 const FIGURE = /^\(?-?\d{1,3}(?:,\d{3})*(?:\.\d+)?\)?$|^\(?-?\d+(?:\.\d+)?\)?$/u;
@@ -157,8 +177,21 @@ export function buildStatementTable(
       problems.push(`table on p.${page.pageNumber} has ${layout.values.length} value columns, expected ${valueCount}; skipped`);
       continue;
     }
-    for (const [position, text] of grid.valueHeaders(layout.values).entries()) {
-      if (text && !headerTexts[position]!.includes(text)) headerTexts[position] = `${headerTexts[position]} ${text}`.trim();
+    let own = grid.valueHeaders(layout.values);
+    if (!own.some((text) => YEAR.test(text))) {
+      const above = headersAbove(page, pieces[index]!.table, valueCount);
+      if (above) {
+        own = own.map((text, position) => `${above.headers[position]} ${text}`.trim());
+        problems.push(`column headers on p.${page.pageNumber} read from the ${above.source} printed above the table`);
+      }
+    }
+    for (const [position, text] of own.entries()) {
+      // A later table whose header prints another year for the column (a note's table on the
+      // statement's page: "Sep, 2024 | Jun, 2024" under "Jul-Sep 2024 | Jul-Sep 2023") does not
+      // date it: the year read last would win and shift the comparative a year.
+      const printed: string[] = headerTexts[position]!.match(YEARS) ?? [];
+      const conflicting = printed.length > 0 && (text.match(YEARS) ?? []).some((year) => !printed.includes(year));
+      if (text && !conflicting && !headerTexts[position]!.includes(text)) headerTexts[position] = `${headerTexts[position]} ${text}`.trim();
     }
     // The label column's header cell is often the first heading ("ASSETS", "CASH FLOWS FROM
     // OPERATING ACTIVITIES").
@@ -169,7 +202,12 @@ export function buildStatementTable(
     if (dating && !titleExtra.includes(dating)) titleExtra.push(dating);
     const heading = labelHeader.replace(/(?:for\s+the|as\s+(?:at|on))\s.*$/iu, '').trim();
     if (heading && !/^note$/iu.test(heading)) pending.push(heading);
-    for (const text of grid.leading(layout.label)) pending.push(clean(text));
+    for (const text of grid.leading(layout.label)) {
+      const line = DATING_LINE.test(text) ? /(?:for\s+the|as\s+(?:at|on))\s.*$/iu.exec(text)?.[0] : undefined;
+      if (line && !titleExtra.includes(clean(line))) titleExtra.push(clean(line));
+      const rest = clean(line ? text.slice(0, text.length - line.length) : text);
+      if (rest) pending.push(rest);
+    }
     // Row ids are unique within the statement: a second table on the same page (the other half of
     // a side-by-side balance sheet, a statement Docling split in two) numbers its rows under its
     // own prefix, or the halves' rows would share ids and each other's checks.
@@ -330,6 +368,114 @@ function titleAbove(statement: SelectedStatement, pages: PageTables[], pieces: A
     .join(' ');
 }
 
+/**
+ * Rule C11: column headers the table model left outside the grid, read from what the page prints
+ * directly above the table, only when no value column's own header prints a year:
+ *
+ * - a header-only table just above it with one column per value column ("Nine Months Ended" |
+ *   "Quarter Ended" over "March 31, 2026 | March 31, 2025 | ..."), read column by column;
+ * - otherwise the text lines above it. A line printing one year (or one date, or one length) per
+ *   value column gives them to the columns left to right, as a header row reads. A line printing
+ *   one of them, set over some of the columns ("Six months ended December 31," spanning two
+ *   years), gives it to the columns it spans, measured against the lowest line that prints each
+ *   column's year as a separate piece of text. Anything else is ignored.
+ *
+ * Every column must get exactly one year and at most one date and one length, or nothing is
+ * used. The statement's title and dating line, which start left of the value columns, are not
+ * column headers.
+ */
+function headersAbove(page: PageTables, table: PageTable, count: number): { headers: string[]; source: string } | null {
+  if (count < 2) return null;
+  const [left, top, right] = table.bbox;
+  const fromTable = headerTableAbove(page, table, count);
+  if (fromTable) return { headers: fromTable, source: 'header table' };
+  const texts = page.texts.filter((text) => text.bbox[1] < top && text.bbox[3] <= top + 8 && text.bbox[2] > left && text.bbox[0] < right);
+  const units = texts.map((text) => ({ text, units: datingUnits(text.text) }));
+  // Anchors: the lowest line printing exactly one year per column, each as its own piece of text.
+  const singles = units.filter((item) => item.units.year.length === 1).sort((a, b) => b.text.bbox[1] - a.text.bbox[1]);
+  let anchors: number[] | null = null;
+  for (const item of singles) {
+    const line = singles.filter((other) => other.text.bbox[1] < item.text.bbox[3] && other.text.bbox[3] > item.text.bbox[1]);
+    if (line.length === count) {
+      anchors = line.map((other) => (other.text.bbox[0] + other.text.bbox[2]) / 2).sort((a, b) => a - b);
+      break;
+    }
+  }
+  const spacing = anchors ? Math.min(...anchors.slice(1).map((x, i) => x - anchors![i]!)) : 0;
+  if (anchors && spacing <= 0) return null;
+  // Header text for the value columns starts no further left than one column before the first.
+  const limit = anchors ? anchors[0]! - spacing : left + (right - left) * 0.4;
+  // Lines above a line that runs from the left into the value columns (the title) are not
+  // headers. The note column's "Note", just left of the values, is not such a line.
+  const ceiling = Math.max(
+    -Infinity,
+    ...texts.filter((text) => text.bbox[0] < limit && text.bbox[2] > limit + spacing / 2 && !HEADER_WORDS.test(text.text.trim())).map((text) => text.bbox[3]),
+    ...page.tables.filter((other) => other !== table && other.bbox[3] <= top && other.bbox[2] > left && other.bbox[0] < right).map((other) => other.bbox[3]),
+  );
+  const parts = Array.from({ length: count }, () => ({ year: [] as string[], date: [] as string[], phrase: [] as string[], order: [] as string[] }));
+  const band = units.filter(({ text }) => text.bbox[0] >= limit && text.bbox[1] >= ceiling).sort((a, b) => a.text.bbox[1] - b.text.bbox[1] || a.text.bbox[0] - b.text.bbox[0]);
+  for (const { text, units: found } of band) {
+    const tolerance = spacing / 4;
+    const covered = anchors ? anchors.map((x, i) => ({ x, i })).filter(({ x }) => x >= text.bbox[0] - tolerance && x <= text.bbox[2] + tolerance).map(({ i }) => i) : [];
+    for (const kind of ['phrase', 'date', 'year'] as const) {
+      const list = found[kind];
+      let targets: number[][] = [];
+      if (list.length === count) targets = list.map((_, i) => [i]);
+      else if (list.length === 1 && covered.length > 0) targets = [covered];
+      else if (list.length > 1 && list.length === covered.length) targets = covered.map((i) => [i]);
+      targets.forEach((columns, i) => {
+        for (const column of columns) {
+          parts[column]![kind].push(list[i]!);
+          parts[column]!.order.push(list[i]!);
+        }
+      });
+    }
+  }
+  if (!parts.every((part) => part.year.length === 1 && new Set(part.date).size <= 1 && new Set(part.phrase).size <= 1)) return null;
+  return { headers: parts.map((part) => [...new Set(part.order)].join(' ')), source: 'lines' };
+}
+
+/** A line's years, dates (a month range counts as one) and printed lengths, in reading order. */
+function datingUnits(raw: string): { year: string[]; date: string[]; phrase: string[] } {
+  let text = expandShortDates(raw);
+  const dates: Array<{ at: number; text: string }> = [];
+  // Ranges first, so "July 1 to September 30" is one date, not two; a month before a year
+  // ("September 2024") is a date, and its year stays a year.
+  for (const source of [DAY_RANGE.source, MONTH_RANGE.source, MONTH_DATE.source, MONTH_BEFORE_YEAR.source]) {
+    for (const match of [...text.matchAll(new RegExp(source, 'giu'))]) {
+      dates.push({ at: match.index, text: match[0].trim() });
+      text = text.slice(0, match.index) + ' '.repeat(match[0].length) + text.slice(match.index + match[0].length);
+    }
+  }
+  return {
+    year: [...text.matchAll(YEARS)].map((match) => match[0]),
+    date: dates.sort((a, b) => a.at - b.at).map((item) => item.text),
+    phrase: [...text.matchAll(new RegExp(PERIOD_PHRASE.source, 'giu'))].map((match) => match[0]),
+  };
+}
+
+/**
+ * C11's header table: a table of header wording alone (dates, years, lengths, audit notes, the
+ * unit), at most a couple of lines tall, ending where the statement's table starts and inside its
+ * width, with one column per value column.
+ */
+function headerTableAbove(page: PageTables, table: PageTable, count: number): string[] | null {
+  const [left, top, right] = table.bbox;
+  const candidates = page.tables.filter((other) =>
+    other !== table && other.rows < 3 && other.cols === count && other.bbox[3] <= top + 8 && other.bbox[3] >= top - 30 && other.bbox[0] >= left - 4 && other.bbox[2] <= right + 4);
+  if (candidates.length !== 1) return null;
+  const header = candidates[0]!;
+  if (!header.cells.every((cell) => !cell.text.trim() || isHeaderOnly(cell.text))) return null;
+  const grid = toGrid({ ...header, cells: header.cells.map((cell) => ({ ...cell, columnHeader: true })) });
+  const texts = grid.valueHeaders(Array.from({ length: count }, (_, col) => col));
+  return texts.every((text) => YEAR.test(text)) ? texts : null;
+}
+
+function isHeaderOnly(raw: string): boolean {
+  const text = expandShortDates(raw.trim()).replace(new RegExp(`(?:for\\s+the\\s+)?(?:${PERIOD_PHRASE.source})(?:\\s+period)?(?:\\s+ended)?`, 'giu'), ' ').replace(/\s+/gu, ' ').trim();
+  return !text || HEADER_WORDS.test(text) || HEADER_SEQUENCE.test(text);
+}
+
 /** The tables of a page that belong to this statement: all of them, or on a shared page those under its title. */
 function tablesFor(statement: SelectedStatement, page: PageTables): PageTable[] {
   const usable = page.tables.filter((table) => table.rows >= 3 && table.cols >= 2).flatMap(splitSideBySide);
@@ -403,8 +549,9 @@ export function toGrid(table: PageTable): Grid {
     if (cell.row >= table.rows || cell.col >= table.cols) continue;
     matrix[cell.row]![cell.col] = cell.text;
     if (cell.text.trim()) filled[cell.row] = true;
-    // A cell the table model did not flag can still be header wording ("Note", "'000'-----").
-    if (cell.columnHeader || HEADER_WORDS.test(cell.text.trim()) || HEADER_WORDS.test(expandShortDates(cell.text.trim()))) {
+    // A cell the table model did not flag can still be header wording ("Note", "'000'-----"); and
+    // a flagged cell holding a grouped figure ("515,544,318") is the first body row, not a header.
+    if ((cell.columnHeader && !GROUPED_FIGURE.test(cell.text.trim())) || HEADER_WORDS.test(cell.text.trim()) || HEADER_WORDS.test(expandShortDates(cell.text.trim())) || HEADER_SEQUENCE.test(expandShortDates(cell.text.trim()))) {
       headerCells.push({ col: cell.col, colSpan: cell.colSpan, row: cell.row, text: expandShortDates(cell.text) });
       headerCount[cell.row]!++;
     } else if (cell.text.trim()) other[cell.row]!.push({ col: cell.col, text: cell.text.trim() });
@@ -413,7 +560,9 @@ export function toGrid(table: PageTable): Grid {
   // and only one other cell, a heading with no digits (OCR'd tables rarely flag that cell).
   for (let r = 0; r < table.rows; r++) {
     const rest = other[r]!;
-    headerRow[r] = rest.length === 0 || (headerCount[r]! > 0 && rest.length === 1 && !/\d/u.test(rest[0]!.text));
+    // The one other cell may be the statement's title and dating line ("BALANCE SHEET AS AT
+    // DECEMBER 31, 2023") that the table model put in the label column's header cell.
+    headerRow[r] = rest.length === 0 || (headerCount[r]! > 0 && rest.length === 1 && (!/\d/u.test(rest[0]!.text) || DATING_LINE.test(rest[0]!.text)));
   }
   let bodyStart = 0;
   while (bodyStart < table.rows && (headerRow[bodyStart] || !filled[bodyStart])) bodyStart++;
@@ -462,9 +611,21 @@ export function toGrid(table: PageTable): Grid {
 }
 
 const YEAR = /(?<![\d,.])(?:19|20)\d{2}(?![\d,.])/u;
+const GROUPED_FIGURE = /^\(?-?\d{1,3}(?:,\d{3})+(?:\.\d+)?\)?$/u;
+const YEARS = /(?<![\d,.])(?:19|20)\d{2}(?![\d,.])/gu;
 /** Header wording: note, unit, audit status, dates and years -- never a caption or a figure. */
 const HEADER_WORDS =
   /^(?:(?:for\s+the|as\s+(?:at|on))\s.*|notes?|\(?(?:un-?)?audited\)?|\(?restated\)?|[-–—_ ]*(?:rupees|rs\.?|pkr)?[^a-z\d]*(?:in\s+)?['‘’`]?\s*000['‘’`]?[-–—_ ]*|[-–—_ ]*(?:rupees|rs\.?)(?:\s+in\s+(?:thousands?|millions?))?[-–—_ ]*|(?:(?:19|20)\d{2}\s*)+|[a-z]+\s+\d{1,2},?(?:\s+(?:19|20)\d{2})?)$/iu;
+
+/** A statement's dating line, ending in its year: "... FOR THE QUARTER ENDED SEP 30, 2024", "... AS AT DECEMBER 31, 2023". */
+const DATING_LINE = /\b(?:for\s+the\b.*\bended|as\s+(?:at|on))\b.*(?:19|20)\d{2}\W*$/iu;
+/**
+ * A header cell made only of header words around a date: "(Audited) June 30, 2025 Rupees",
+ * "Unaudited December 31, 2023 Note Rupees", "March 31, 2023 Rupees". Without this a header row
+ * whose date cells also print the currency was read as a body row, and its dates were lost.
+ */
+const HEADER_TOKEN = `(?:\\(?\\s*(?:notes?|(?:un-?)?audited|restated|rupees|rs\\.?|pkr)\\s*\\)?|${MONTH_NAME}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}|${MONTH_NAME},?\\s+(?:19|20)\\d{2}|(?:19|20)\\d{2})`;
+const HEADER_SEQUENCE = new RegExp(`^(?:${HEADER_TOKEN}[\\s,]*)+$`, 'iu');
 
 /** Which grid column holds labels, which the note references, which values. */
 export function columnLayout(grid: Grid): { label: number; note: number | null; values: number[] } {
@@ -505,6 +666,11 @@ export function describeColumns(
   const titleDate = monthDay(title);
   const titlePhrase = PERIOD_PHRASE.exec(title);
   const titleMonths = titlePhrase && /year\s+ended/iu.test(titlePhrase[0]) && !/quarter|months|half/iu.test(title) ? 12 : null;
+  // A title's "quarter" names the filing's quarter, not a length: a cash flow "for the third
+  // quarter ended September 30" covers nine months. Only the first quarter is three months
+  // whichever statement prints it.
+  const titleLengths = periodPhrases(title.replace(/\b(?:(first|1st)\s+)?quarter\b/giu, (_whole, first?: string) => (first ? 'three months' : ' ')));
+  const titleLength = titleLengths.size === 1 ? [...titleLengths][0]! : null;
   // C9: when any header prints its own period phrase, the others' lengths are not guessed from
   // the title or the year-end: a half-year filing that also prints the quarter would otherwise
   // date the quarter's columns as six months.
@@ -514,21 +680,33 @@ export function describeColumns(
     const year = years.at(-1) ?? null;
     // C8: an annual filing's column that prints only its year ends at the financial year-end.
     const annualFiling = /^\d{4}$/u.test(filing.periodEnded);
-    const range = monthRange(header);
-    const date = monthDay(header) ?? (range && year ? monthEnd(year, range.endMonth) : null) ?? titleDate ?? (annualFiling ? filing.yearEndMonthDay ?? null : null);
-    const phrases = periodPhrases(header);
+    // The note column's word glued onto a date ("NoteSeptember 30") is not part of the period.
+    const dating = header.replace(/\b(?:Note|NOTE|note)s?(?=[A-Z]|\s|$)/gu, ' ');
+    const range = monthRange(dating);
+    // A range ends at its end date; a header printing a month and year but no day ("September
+    // 2024" beside "June 2024") ends on that month's last day, or the title's day in the title's
+    // month. Before this every such column took the title's date, so a comparative "June 2024"
+    // read as the title's September and C6 dropped both.
+    const date =
+      (range && year ? range.end ?? monthEnd(year, range.endMonth) : null) ??
+      monthDay(dating) ??
+      (year ? monthYearDate(dating, year, titleDate) : null) ??
+      titleDate ??
+      (annualFiling ? filing.yearEndMonthDay ?? null : null);
+    const phrases = periodPhrases(dating);
     // C10: a month range is the column's length; a printed phrase that disagrees makes it unknown.
-    if (range) phrases.add(range.months);
+    if (range) phrases.add(range.months ?? Number.NaN);
+    const sinceYearEnd = date && filing.yearEndMonthDay ? monthsSince(filing.yearEndMonthDay, date) : null;
     // C9: a header naming two lengths ("Year Ended Quarter": Docling merged the "Half Year Ended"
     // and "Quarter Ended" spans and lost a word) has no length it can be trusted for.
     const months =
       kind === 'balance'
         ? 0
         : phrases.size === 1
-          ? [...phrases][0]!
+          ? Number.isNaN([...phrases][0]) ? null : [...phrases][0]!
           : phrases.size > 1 || phrased
             ? null
-            : titleMonths ?? (date && filing.yearEndMonthDay ? monthsSince(filing.yearEndMonthDay, date) : null);
+            : titleMonths ?? fromTitleOrYearEnd(titleLength, sinceYearEnd);
     if (!year || !date) return { index, header, periodEnd: null, months, kept: false, reason: 'column period not printed' };
     const periodEnd = `${year}${date}`;
     const reason = columnProblem(periodEnd, months, kind, filing.periodEnded);
@@ -550,14 +728,49 @@ function periodPhrases(header: string): Set<number> {
   return new Set([...header.matchAll(new RegExp(PERIOD_PHRASE.source, 'giu'))].map((match) => phraseMonths(match[0])));
 }
 
-/** C10: "April - June" is three months ending in June; "July to June" twelve. */
-function monthRange(header: string): { months: number; endMonth: number } | null {
+/**
+ * C10: "April - June" is three months ending in June; "July to June" twelve. A range printing its
+ * days ("July 1 to September 30") must run from the first of a month to the last of one, or its
+ * length is unknown (null): "July 15 to September 30" is no 3, 6, 9 or 12 months.
+ */
+function monthRange(header: string): { months: number | null; endMonth: number; end: string | null } | null {
+  const days = DAY_RANGE.exec(header);
+  if (days) {
+    const start = MONTHS.indexOf(days[1]!.toLowerCase().slice(0, 3));
+    const end = MONTHS.indexOf((days[4] ?? days[5])!.toLowerCase().slice(0, 3));
+    const endDay = days[3] ?? days[6];
+    if (start >= 0 && end >= 0) {
+      const year = YEAR.exec(header.slice(days.index))?.[0] ?? '2001';
+      const last = monthEnd(year, end + 1);
+      const aligned = Number(days[2]) === 1 && (!endDay || Number(endDay) === Number(last.slice(4)));
+      return { months: aligned ? ((end - start + 12) % 12) + 1 : null, endMonth: end + 1, end: endDay ? `-${String(end + 1).padStart(2, '0')}-${String(Number(endDay)).padStart(2, '0')}` : null };
+    }
+  }
   const match = MONTH_RANGE.exec(header);
   if (!match) return null;
   const start = MONTHS.indexOf(match[1]!.toLowerCase());
   const end = MONTHS.indexOf(match[2]!.toLowerCase());
   if (start < 0 || end < 0) return null;
-  return { months: ((end - start + 12) % 12) + 1, endMonth: end + 1 };
+  return { months: ((end - start + 12) % 12) + 1, endMonth: end + 1, end: null };
+}
+
+/** A header's month and year with no day ("September 2024"): the title's day in the title's month, else the month's last day. */
+function monthYearDate(header: string, year: string, titleDate: string | null): string | null {
+  const match = MONTH_YEAR.exec(header);
+  if (!match) return null;
+  const month = MONTHS.indexOf(match[1]!.toLowerCase().slice(0, 3)) + 1;
+  if (month < 1) return null;
+  return titleDate && Number(titleDate.slice(1, 3)) === month ? titleDate : monthEnd(year, month);
+}
+
+/**
+ * An interim column's length when its header prints none: the title's one printed length ("For
+ * the half year ended") or the months since the financial year-end (C7). When both are known and
+ * disagree, neither is trusted.
+ */
+function fromTitleOrYearEnd(title: number | null, sinceYearEnd: number | null): number | null {
+  if (title !== null && sinceYearEnd !== null && title !== sinceYearEnd) return null;
+  return title ?? sinceYearEnd;
 }
 
 /** The last day of a month as the column rules write a date, "-06-30". */
