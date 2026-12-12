@@ -121,3 +121,102 @@ describe('a report that does not add up', () => {
     expect(out.rows).toEqual([]);
   });
 });
+
+// Invented figures. The first group prints its only rate, 1,204.125. The second trades 4,000
+// shares for 72,000, giving 18.000. The client group trades 6,000 shares for 20,000, giving 3.333
+// when printed to three decimals.
+const OLD_REPORT = `
+                 Pakistan Stock Exchange Limited
+                                                   Off Market Transactions
+PSX/N-000                                                                             Report For: May 9, 2024
+
+BROKERS HAVE SUBSEQUENTLY REPORTED THE FOLLOWING TRANSACTIONS
+
+BROKER TO BROKER
+    Member Code                             Company                      Turnover of Shares               Rate
+       Nos.
+    (+) 901 (-) 902      Paper Comet Works                                      2,000                   1,204.125
+         T o t a l / Weighted Avg. Rate                                        2,000                   1,204.125
+
+    (+) 903 (-) 904      Velvet Compass Foundry                                 1,000                      12.000
+    (+) 903 (-) 904      Velvet Compass Foundry                                 3,000                      20.000
+         T  o t  a l / Weighted Avg. Rate                                       4,000                      18.000
+
+              Total Turnover                                                    6,000
+
+CROSS TRANSACTIONS BETWEEN CLIENT TO CLIENT & FINANCIAL INSTITUTIONS
+  Member Code Nos.                          Company                      Turnover of Shares               Rate
+
+         905            Glass Sparrow Textiles                                 1,000                       1.250
+         905            Glass Sparrow Textiles                                 1,000                       2.750
+
+                 Pakistan Stock Exchange Limited
+                                                   Off Market Transactions
+PSX/N-000                                                                             Report For: May 9, 2024
+
+  Member Code Nos.                          Company                      Turnover of Shares               Rate
+
+         905            Copper Lantern Cement                                  4,000                       4.000
+         T o t a l / Weighted Avg. Rate                                        6,000                       3.333
+
+              Total Turnover                                                    6,000
+`;
+
+describe('an older PSX report', () => {
+  it('passes the share and weighted rate checks and delivers every row', () => {
+    const out = parseOffMarket(OLD_REPORT);
+    expect(out.checks.filter((c) => !c.ok)).toEqual([]);
+    expect(out.checks.filter((c) => c.id.startsWith('group-rate:'))).toEqual([
+      { id: 'group-rate:m2m:1', ok: true },
+      { id: 'group-rate:m2m:3', ok: true },
+      { id: 'group-rate:c2c:6', ok: true },
+    ]);
+    expect(out.tradeDate).toBe('2024-05-09');
+    expect(out.rows).toEqual([
+      { section: 'm2m', rowNo: 1, buyerCode: '901', sellerCode: '902', memberCode: null, company: 'Paper Comet Works', shares: 2000, rate: 1204.125, value: 2408250 },
+      { section: 'm2m', rowNo: 2, buyerCode: '903', sellerCode: '904', memberCode: null, company: 'Velvet Compass Foundry', shares: 1000, rate: 12, value: 12000 },
+      { section: 'm2m', rowNo: 3, buyerCode: '903', sellerCode: '904', memberCode: null, company: 'Velvet Compass Foundry', shares: 3000, rate: 20, value: 60000 },
+      { section: 'c2c', rowNo: 1, buyerCode: null, sellerCode: null, memberCode: '905', company: 'Glass Sparrow Textiles', shares: 1000, rate: 1.25, value: 1250 },
+      { section: 'c2c', rowNo: 2, buyerCode: null, sellerCode: null, memberCode: '905', company: 'Glass Sparrow Textiles', shares: 1000, rate: 2.75, value: 2750 },
+      { section: 'c2c', rowNo: 3, buyerCode: null, sellerCode: null, memberCode: '905', company: 'Copper Lantern Cement', shares: 4000, rate: 4, value: 16000 },
+    ]);
+  });
+
+  it('fails both share checks when one row gains a share', () => {
+    const out = parseOffMarket(OLD_REPORT.replace('Paper Comet Works                                      2,000', 'Paper Comet Works                                      2,001'));
+    expect(out.rows).toEqual([]);
+    expect(out.checks.filter((c) => !c.ok)).toEqual([
+      { id: 'group:m2m:1', ok: false, detail: 'Paper Comet Works: rows add to 2001, total prints 2000' },
+      { id: 'turnover:m2m', ok: false, detail: 'rows add to 6001, Total Turnover prints 6000' },
+    ]);
+  });
+
+  it('fails only the weighted rate check when the printed rate is off by 0.01', () => {
+    const out = parseOffMarket(OLD_REPORT.replace('3.333', '3.343'));
+    expect(out.rows).toEqual([]);
+    expect(out.checks.filter((c) => !c.ok)).toEqual([
+      { id: 'group-rate:c2c:6', ok: false, detail: 'Glass Sparrow Textiles: weighted rate from rows is 3.333333, total prints 3.343' },
+    ]);
+  });
+
+  it.each([
+    ['missing', ''],
+    ['an unrelated line', '         T o t a l / Weighted Avg. Rate Estimate                               6,000                       3.333\n'],
+  ])('fails unclosed-group when the final subtotal is %s', (_description, replacement) => {
+    const out = parseOffMarket(OLD_REPORT.replace(/^ *T o t a l \/ Weighted Avg\. Rate +6,000 +3\.333\n/mu, replacement));
+    expect(out.rows).toEqual([]);
+    expect(out.checks.filter((c) => !c.ok)).toEqual([
+      { id: 'unclosed-group', ok: false, detail: '3 row(s) after the last printed Total' },
+    ]);
+    expect(out.checks).toContainEqual({ id: 'group-rate:m2m:3', ok: true });
+  });
+
+  it('fails both group checks when the subtotal carries another group’s figures', () => {
+    const out = parseOffMarket(OLD_REPORT.replace('6,000                       3.333', '4,000                      18.000'));
+    expect(out.rows).toEqual([]);
+    expect(out.checks.filter((c) => !c.ok)).toEqual([
+      { id: 'group:c2c:6', ok: false, detail: 'Glass Sparrow Textiles: rows add to 6000, total prints 4000' },
+      { id: 'group-rate:c2c:6', ok: false, detail: 'Glass Sparrow Textiles: weighted rate from rows is 3.333333, total prints 18' },
+    ]);
+  });
+});

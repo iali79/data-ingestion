@@ -8,8 +8,10 @@
  * Members appear by their three-digit code and companies by the short name the report prints; the
  * report carries no member names or symbols, and none is invented here.
  *
- * Each group of rows ends in a printed "Total", and each section in "Total Turnover". Rows must add
- * up to both, or nothing is delivered.
+ * PSX has used two layouts, so a printed group subtotal can be a "Total" or a "T o t a l /
+ * Weighted Avg. Rate". The older layout lets us prove each subtotal twice, by shares and by
+ * shares-weighted rate. Both layouts also prove section shares against "Total Turnover". A failed
+ * check withholds every row.
  */
 
 export type OffMarketSection = 'm2m' | 'c2c';
@@ -51,7 +53,11 @@ const MONTHS: Record<string, number> = {
 const M2M = /^\s*\(\+\)\s*(\d{3})\s*\(-\)\s*(\d{3})\s{2,}(.+?)\s{2,}([\d,]+)\s+(\d[\d,]*(?:\.\d+)?)\s*$/u;
 const C2C = /^\s{2,}(\d{3})\s{2,}(.+?)\s{2,}([\d,]+)\s+(\d[\d,]*(?:\.\d+)?)\s*$/u;
 const GROUP_TOTAL = /^\s*Total\s+([\d,]+)\s+-\s*$/u;
+const WEIGHTED_GROUP_TOTAL = /^\s*T\s*o\s*t\s*a\s*l\s*\/\s*Weighted\s+Avg\.\s+Rate\s+(\d[\d,]*)\s+(\d[\d,]*\.\d{3})\s*$/u;
 const SECTION_TOTAL = /^\s*Total Turnover\s+([\d,]+)\s*$/u;
+// Allow one unit in the last displayed place for the row rates and half a unit for the
+// rounded subtotal rate. Both are printed to three decimals in the older layout.
+const WEIGHTED_RATE_TOLERANCE = 0.0015;
 
 export function parseReportDate(text: string): string | null {
   const match = /Report For:\s*([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/u.exec(text);
@@ -71,10 +77,19 @@ export function parseOffMarket(text: string): OffMarketReport {
   const rowsOfSection = (s: OffMarketSection) => rows.filter((r) => r.section === s);
   const turnover: Partial<Record<OffMarketSection, number>> = {};
 
-  const closeGroup = (printed: number) => {
+  const closeGroup = (printed: number, printedRate?: number) => {
     const added = group.reduce((acc, r) => acc + r.shares, 0);
     const where = group[0] ? `${group[0].company}` : 'an empty group';
     checks.push({ id: `group:${section}:${rows.length}`, ok: added === printed, ...(added === printed ? {} : { detail: `${where}: rows add to ${added}, total prints ${printed}` }) });
+    if (printedRate !== undefined) {
+      const weightedRate = group.reduce((acc, r) => acc + r.shares * r.rate, 0) / added;
+      const ok = Math.abs(weightedRate - printedRate) <= WEIGHTED_RATE_TOLERANCE;
+      checks.push({
+        id: `group-rate:${section}:${rows.length}`,
+        ok,
+        ...(ok ? {} : { detail: `${where}: weighted rate from rows is ${weightedRate.toFixed(6)}, total prints ${printedRate}` }),
+      });
+    }
     group = [];
   };
 
@@ -87,6 +102,8 @@ export function parseOffMarket(text: string): OffMarketReport {
     if (sectionTotal) { turnover[section] = toNumber(sectionTotal[1]!); continue; }
     const groupTotal = GROUP_TOTAL.exec(line);
     if (groupTotal) { closeGroup(toNumber(groupTotal[1]!)); continue; }
+    const weightedTotal = WEIGHTED_GROUP_TOTAL.exec(line);
+    if (weightedTotal) { closeGroup(toNumber(weightedTotal[1]!), toNumber(weightedTotal[2]!)); continue; }
 
     let row: OffMarketRow | null = null;
     const m = section === 'm2m' ? M2M.exec(line) : null;

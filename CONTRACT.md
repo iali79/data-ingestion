@@ -203,6 +203,9 @@ allowed hosts (`www.ogra.org.pk`, `www.pcga.org`, `www.sbp.org.pk`, `dps.psx.com
 - `checks` lists every arithmetic identity the parser ran (a printed total against its parts). **`rows` is empty whenever a check
   failed**: a document that does not add up is delivered as nothing, with the failed checks named. The API treats an empty result
   with a failed check as a rejection and keeps the reason; it does not retry a download that cannot change.
+  - `psx-off-market` checks exact share counts against each printed group subtotal and each section's `Total Turnover`.
+    For the older `T o t a l / Weighted Avg. Rate` subtotal, `group-rate:` also checks the shares-weighted rate within
+    0.0015 rupees of the printed rate to allow for the three-decimal precision of the report.
   - One exception, `ogra-prices` only: a failed check may carry `"advisory": true`. It means the crude build-up (benchmark to
     ex-refinery price) does not add up in OGRA's own table; the build-up rows are left out and the pump-price chain is delivered.
     OGRA's 12-19 August 2026 diesel tables are the example.
