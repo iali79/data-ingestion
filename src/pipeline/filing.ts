@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Statement } from '../financials/definitions.js';
 import { buildPeriods, droppedItemKeys, type PeriodFigures, type PriceLookup, type ReportedValue } from '../financials/derive.js';
-import { analysePdf, ocrWholePages, type DocumentAnalysis } from './analyse.js';
+import { analysePdf, ocrWholePages, readUnreadablePages, type DocumentAnalysis } from './analyse.js';
 import { classifyPages, type Classification, type SelectedStatement } from './classify.js';
 import { applyPageHints, applyUnitHint, readHints } from './hints.js';
 import { matchRows, normalizeLabel } from './labels.js';
@@ -78,6 +78,11 @@ export async function extractFilingFinancials(
   // A reviewer's hints for this filing, if well-formed for this document (rule H0).
   const hints = readHints(filing.hints, analysis.pageCount);
   let classification = applyPageHints(classifyPages(analysis), hints);
+  // A statement not found: look again at pages whose text layer cannot show one (drawn as outlines,
+  // or a garbled layer), reading them as scans. Only then, so a complete filing costs no OCR here.
+  if (missingStatement(classification) && (await time('unreadable-pages', () => readUnreadablePages(pdf, analysis)))) {
+    classification = applyPageHints(classifyPages(analysis), hints);
+  }
   // A scanned filing whose title strips did not show every statement, or whose cited notes sit
   // below the strip: read the scanned pages in full (low resolution) and classify again.
   if (analysis.pages.some((page) => page.kind === 'scanned') && needsWholePages(classification)) {
@@ -282,10 +287,17 @@ function inheritUnits(tables: StatementTable[]): void {
   }
 }
 
-/** Statements missing (no income statement or balance sheet), or notes cited but not found. */
-function needsWholePages(classification: Classification): boolean {
+/**
+ * A primary statement missing, or no note found. The cash flow counts too: its title is often
+ * printed below the strip, under a tall letterhead, or on a page whose strip OCR misreads it.
+ */
+export function needsWholePages(classification: Classification): boolean {
+  return missingStatement(classification) || classification.notes.length === 0;
+}
+
+function missingStatement(classification: Classification): boolean {
   const types = new Set(classification.statements.map((statement) => statement.statementType));
-  return !types.has('income_statement') || !types.has('balance_sheet') || classification.notes.length === 0;
+  return !types.has('income_statement') || !types.has('balance_sheet') || !types.has('cash_flow');
 }
 
 /**

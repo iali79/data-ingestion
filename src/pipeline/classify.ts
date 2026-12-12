@@ -1,5 +1,6 @@
 import type { ConsolidationBasis, StatementType } from '../parser.js';
 import {
+  HEADING_LINES,
   MIN_FIGURE_LINES,
   OTHER_TITLE,
   SUMMARY_PAGE,
@@ -77,7 +78,7 @@ export interface Classification {
  */
 const ANCHORS: Record<StatementType, RegExp[]> = {
   balance_sheet: [/\btotal\s+assets\b/iu, /\bshare\s+capital\b/iu, /\bcurrent\s+liabilities\b/iu, /\bnon[-\s]?current\s+assets\b/iu, /\bequity\s+and\s+liabilities\b/iu, /\btrade\s+debts\b/iu, /\bcash\s+and\s+bank\b/iu],
-  income_statement: [/\bgross\s+(?:profit|loss)\b/iu, /\b(?:profit|loss)\s+before\s+tax/iu, /\b(?:earnings|loss)\s+per\s+share\b/iu, /\bcost\s+of\s+(?:sales|revenue|goods)\b/iu, /\b(?:net\s+)?(?:sales|revenue)\b/iu, /\btaxation\b/iu],
+  income_statement: [/\bgross\s+(?:profit|loss)\b/iu, /\b(?:profit|loss)\)?\s+before\s+(?:income\s+)?tax/iu, /\b(?:earnings|loss)\)?\s+per\s+(?:share|certificate)\b/iu, /\bcost\s+of\s+(?:sales|revenue|goods)\b/iu, /\b(?:net\s+)?(?:sales|revenue)\b/iu, /\btaxation\b/iu],
   cash_flow: [/\bnet\s+cash\b/iu, /\boperating\s+activities\b/iu, /\binvesting\s+activities\b/iu, /\bfinancing\s+activities\b/iu, /\bcash\s+and\s+cash\s+equivalents\b/iu, /\bcash\s+generated\s+from\s+operations\b/iu],
 };
 
@@ -107,7 +108,45 @@ const NOTE_TOPICS: Array<[NoteTopic, RegExp]> = [
 /** What may follow a statement title on its line. */
 // "and" alone: the title wraps ("STATEMENT OF PROFIT OR LOSS AND" / "OTHER COMPREHENSIVE INCOME").
 // "[": OGDC prints "Condensed Interim Statement of Profit or Loss [unaudited]".
-const TITLE_TAIL = /^(?:\s*$|\s*and\s*$|\s*(?:and\s+other\s+comprehensive\s+income|account|[([]|for\s+the\b|as\s+(?:at|on)\b|[-–—:]|\d))/iu;
+// ".": "STATEMENT OF CASH FLOW." closed by a full stop. "&" for "and", and a wrap after "& Other".
+// A lone mark after a space: OCR reading a border or smudge ("... Financial Position =").
+// A comma after the combined title: a sentence listing the statements, not a heading.
+const TITLE_TAIL = /^(?:\s*\.?\s*$|\s+[^\p{L}\p{N}\s]{1,3}\s*$|\s*(?:and|&)(?:\s+other)?\s*$|\s*(?:(?:and|&)\s+other\s+comprehensive\s+income(?!\s*,)|account|[([]|for\s+the\b|as\s+(?:at|on)\b|[-–—:]|\d))/iu;
+
+/**
+ * Title words a print can split ("STA TEMENT OF CASH FLOWS", kerning read as a space) or misspell
+ * by one letter ("CONDENSED INERIM", "COMPERHENSIVE"; a typo in the filing or an OCR misread).
+ * Only long words: a one-letter change to a short word ("cash", "loss") can make another word.
+ */
+const TITLE_WORDS = ['statement', 'financial', 'position', 'comprehensive', 'condensed', 'interim', 'consolidated', 'unconsolidated', 'separate', 'standalone', 'balance', 'account'];
+/** Letter-spaced titles ("C A S H F LO W S TAT E M E N T") split short words too; joining them back cannot change a letter. */
+const SPLIT_WORDS = [...TITLE_WORDS, 'profit', 'income', 'flows', 'flow', 'cash', 'loss', 'sheet'].map((word) => new RegExp(`\\b${[...word].join(' ?')}\\b`, 'giu'));
+
+const INCOME_FROM_COMPREHENSIVE = 3;
+
+/**
+ * An insurer's window takaful operations print their own set of statements after the company's;
+ * when the company's own title was not read, the window's would otherwise be taken for it.
+ */
+const WINDOW_TAKAFUL = /\bwindow\s+takaful\b/iu;
+
+/** Leading one- or two-character marks that are not words, or a lone letter. */
+const STRAY_MARKS = /^(?:(?:[^\p{L}\p{N}\s]{1,2}|\p{L})\s+)+/u;
+/**
+ * On an OCRed page, up to two leading tokens a logo or border makes: marks, one or two letters, or
+ * a short token with no lower-case letter ("4 HUBCO STATEMENT OF ...", "sd Statement of ...").
+ */
+const OCR_MARKS = /^(?:(?:[^\p{L}\p{N}\s]{1,3}|\p{L}{1,2}|[^\p{Ll}\s]{1,6})\s+){1,2}/u;
+
+/**
+ * A heading line that is only a reporting entity's name ("EQUITY TEXTILES LIMITED", "FIRST EQUITY
+ * MODARABA"). A filing may append another entity's statements (an investee, a subsidiary); a page
+ * headed by a name unlike the one on the filing's first statement is not the filer's.
+ */
+const ENTITY_LINE = /^[\p{L}&.,'’() -]{3,80}?\b(?:limited|ltd\.?|modaraba)$/iu;
+const SAME_ENTITY = 0.5;
+const COMPREHENSIVE_TITLE = /statement\s+of\s+(?:other\s+)?comprehensive\s+income/iu;
+const NOTES_HEAD = /^notes\s+to\s+(?:and\s+forming\s+part\s+of\s+)?the\b/iu;
 
 /** A year header ("2025 2024"), as the top of a scanned statement shows it. */
 const YEAR_HEADER = /\b(?:19|20)\d{2}\b[^\n]{0,40}\b(?:19|20)\d{2}\b/u;
@@ -121,7 +160,9 @@ const COMPANY_SUFFIX = /\b(?:limited|ltd)\b\.?\)?\s*/giu;
 export function classifyPages(analysis: DocumentAnalysis): Classification {
   const decisions: PageDecision[] = [];
   const statements: SelectedStatement[] = [];
+  const comprehensive: Array<{ index: number; basis: ConsolidationBasis; text: string }> = [];
   let bannerBasis: ConsolidationBasis = 'unknown';
+  let filer: string | null = null;
 
   for (const [index, page] of analysis.pages.entries()) {
     const decision: PageDecision = { pageNumber: page.pageNumber, class: 'ignore', basis: bannerBasis, selected: false, reasons: [] };
@@ -130,41 +171,64 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
       decision.reasons.push('blank page');
       continue;
     }
-    const segments = headingSegments(page.text);
-    const banner = segments.map((segment) => BASIS_BANNER.exec(stripCompany(segment))).find(Boolean);
+    const text = page.text.normalize('NFKC');
+    const { segments, joined } = headingCandidates(text);
+    // A heading, not a sentence that wraps to start a line ("unconsolidated financial statements of the Company ...").
+    const banner = segments
+      .map((segment) => BASIS_BANNER.exec(stripCompany(segment)))
+      .find((found) => found && TITLE_TAIL.test(found.input.slice(found[0].length)));
     if (banner) {
       bannerBasis = basisFrom(banner[1]);
       decision.basis = bannerBasis;
+    }
+    if (WINDOW_TAKAFUL.test(segments.join(' '))) {
+      decision.reasons.push("window takaful operations: another reporting entity's statements, not the company's");
+      continue;
     }
     if (SUMMARY_PAGE.test(segments.join('\n'))) {
       decision.reasons.push('summary or analysis page (highlights, years at a glance, horizontal/vertical analysis)');
       continue;
     }
 
-    const titles = titlesIn(segments);
+    const titles = titlesIn([...segments, ...joined], page.kind === 'scanned');
+    const lineBasis = basisLine(segments, page.kind === 'scanned');
     if (titles.length === 0) titles.push(...titlesIn([undoubled(segments)]));
-    const other = segments.map((segment) => OTHER_TITLES.find(([, title]) => title.test(stripPrefix(stripCompany(segment))))?.[0]).find(Boolean);
+    // Under a "Notes to the ... financial statements" running head a statement title is a note's
+    // caption (a Shariah or segment disclosure that restates a few lines), not the statement.
+    const notesAt = segments.findIndex((segment) => NOTES_HEAD.test(stripCompany(segment)));
+    const titleAt = segments.findIndex((segment) => titlesIn([segment], page.kind === 'scanned').length > 0);
+    if (titles.length > 0 && notesAt >= 0 && (titleAt < 0 || notesAt < titleAt)) {
+      decision.reasons.push(`title "${titles[0]!.text.slice(0, 80)}" under a notes heading: a note's caption`);
+      titles.length = 0;
+    }
+    const other = otherTitle([...segments, ...joined]);
     if (titles.length === 0) {
       if (other) {
-        decision.class = other;
-        decision.reasons.push(`title: ${other.replace('_', ' ')} (not extracted)`);
+        decision.class = other.type;
+        decision.reasons.push(`title: ${other.type.replace('_', ' ')} (not extracted)`);
+        if (other.type === 'comprehensive_income') comprehensive.push({ index, basis: other.basis ?? bannerBasis, text: other.text });
       } else decision.reasons.push('no statement title in the heading');
       continue;
     }
 
-    const figures = figureLines(page.text);
+    const entity = segments.map((segment) => ENTITY_LINE.exec(segment)?.[0]).find(Boolean) ?? null;
+    if (entity && filer && !sameEntity(entity, filer)) {
+      decision.reasons.push(`headed "${entity}", not the filer named on its first statement ("${filer}"): another entity's statements`);
+      continue;
+    }
+    const figures = figureLines(text);
     const offsets = page.kind === 'native' ? titleOffsets(page.text) : [];
-    for (const { type, basis: titleBasis, text } of titles) {
-      const basis = titleBasis ?? bannerBasis;
-      const anchors = ANCHORS[type].filter((anchor) => anchor.test(page.text)).length;
-      const reasons = [`title "${text.slice(0, 80)}"`, `${anchors} anchor caption(s)`, `${figures} figure line(s)`, page.kind];
+    for (const { type, basis: titleBasis, text: title } of titles) {
+      const basis = titleBasis ?? lineBasis ?? bannerBasis;
+      const anchors = ANCHORS[type].filter((anchor) => anchor.test(text)).length;
+      const reasons = [`title "${title.slice(0, 80)}"`, `${anchors} anchor caption(s)`, `${figures} figure line(s)`, page.kind];
       // A native statement page is a table of its own captions; a scanned page's title strip holds
       // only the top of the page, so its table is confirmed at extraction instead.
       if (page.kind === 'native' && (figures < MIN_FIGURE_LINES || anchors === 0)) {
         decision.reasons.push(`${reasons.join(', ')}: title without a statement table`);
         continue;
       }
-      if (page.kind === 'scanned' && anchors === 0 && figures < 2 && !YEAR_HEADER.test(page.text)) {
+      if (page.kind === 'scanned' && anchors === 0 && figures < 2 && !YEAR_HEADER.test(text)) {
         decision.reasons.push(`${reasons.join(', ')}: title strip shows no figures, year header or statement caption`);
         continue;
       }
@@ -183,12 +247,15 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
         reasons.push(`continues on p.${next.pageNumber}`);
       }
       statements.push({ statementType: type, basis, pages, ...(columns ? { columns } : {}) });
+      filer ??= entity;
       decision.class = type;
       decision.basis = basis;
       decision.selected = true;
       decision.reasons.push(reasons.join(', '));
     }
   }
+
+  comprehensiveAsIncome(analysis, comprehensive, statements, decisions);
 
   for (const statement of statements) {
     for (const pageNumber of statement.pages.slice(1)) {
@@ -209,18 +276,102 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
  * carries a table with no title of its own.
  */
 function continuesOnto(type: StatementType, page: PageAnalysis, next: PageAnalysis): boolean {
-  const nextHeading = headingSegments(next.text);
-  if (next.kind === 'blank' || titlesIn(nextHeading).length > 0 || titlesIn([undoubled(nextHeading)]).length > 0) return false;
-  if (OTHER_TITLE.test(nextHeading.join(' '))) return false;
+  const pageText = page.text.normalize('NFKC');
+  const nextText = next.text.normalize('NFKC');
+  const { segments, joined } = headingCandidates(nextText);
+  if (next.kind === 'blank' || titlesIn([...segments, ...joined]).length > 0 || titlesIn([undoubled(segments)]).length > 0) return false;
+  if (OTHER_TITLE.test(segments.join(' '))) return false;
+  // An OCRed heading can carry a logo's letters before the title ("av '0 STATEMENT OF CHANGES IN EQUITY").
+  // Comprehensive income still follows the profit or loss statement, as it does on native pages.
+  if (next.kind === 'scanned' && segments.some((segment) => OTHER_TITLE.test(segment.replace(OCR_MARKS, '')) && !COMPREHENSIVE_TITLE.test(segment))) return false;
   if (page.kind === 'native') {
     // A balance sheet may print equity and liabilities first (OGDC): "Total liabilities" closes it
     // only once the assets side has been printed too.
-    const closed = CLOSING[type].test(page.text) && (type !== 'balance_sheet' || ASSETS_SIDE.test(page.text));
-    return !closed && figureLines(next.text) >= MIN_FIGURE_LINES && ANCHORS[type].some((anchor) => anchor.test(next.text));
+    const closed = CLOSING[type].test(pageText) && (type !== 'balance_sheet' || ASSETS_SIDE.test(pageText));
+    return !closed && figureLines(nextText) >= MIN_FIGURE_LINES && ANCHORS[type].some((anchor) => anchor.test(nextText));
   }
   // Scanned: only the title strips are read so far. The next page continues the statement when
   // its strip already shows figures (a table from the top) and closing captions.
-  return next.kind === 'scanned' && figureLines(next.text) >= 3 && CLOSING[type].test(next.text);
+  return next.kind === 'scanned' && figureLines(nextText) >= 3 && CLOSING[type].test(nextText);
+}
+
+/**
+ * The heading block as title candidates. `segments`: each line's side-by-side column headings, as
+ * headingSegments reads them, with title words mended. `joined`: each pair of consecutive
+ * single-column lines read as one, for a title wrapped over two lines ("Condensed Interim
+ * Unconsolidated Profit and Loss" / "Account"); tried after the lines themselves.
+ */
+function headingCandidates(text: string): { segments: string[]; joined: string[] } {
+  const lines = text
+    .split('\n')
+    .filter((line) => line.trim().length > 0)
+    .slice(0, HEADING_LINES)
+    .map((line) => headingSegments(line).map(mended));
+  const joined: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    const next = lines[index + 1];
+    if (line.length === 1 && next?.length === 1) joined.push(`${line[0]} ${next[0]}`);
+  }
+  return { segments: lines.flat(), joined };
+}
+
+/**
+ * The basis printed on a heading line of its own above the title ("CONDENSED INTERIM CONSOLIDATED" /
+ * "STATEMENT OF PROFIT OR LOSS"). It names this page's statement, so it outranks a banner seen on an
+ * earlier page.
+ */
+function basisLine(segments: string[], ocr: boolean): ConsolidationBasis | null {
+  for (const segment of segments) {
+    const line = `${(ocr ? segment.replace(OCR_MARKS, '') : segment).trim()} `;
+    const prefix = TITLE_PREFIX.exec(line)?.[0] ?? '';
+    const word = /\b(un-?consolidated|separate|standalone|consolidated)\b/iu.exec(prefix)?.[1];
+    if (word && prefix.length === line.length) return basisFrom(word);
+  }
+  return null;
+}
+
+function otherTitle(segments: string[]): { type: PageClass; basis: ConsolidationBasis | null; text: string } | null {
+  for (const segment of segments) {
+    const candidate = stripCompany(segment);
+    const prefix = TITLE_PREFIX.exec(candidate)?.[0] ?? '';
+    const type = OTHER_TITLES.find(([, title]) => title.test(candidate.slice(prefix.length)))?.[0];
+    if (!type) continue;
+    const word = /\b(un-?consolidated|separate|standalone|consolidated)\b/iu.exec(prefix)?.[1];
+    return { type, basis: word ? basisFrom(word) : null, text: candidate };
+  }
+  return null;
+}
+
+/**
+ * A filing that prints no profit or loss statement for a basis, only a "Statement of Comprehensive
+ * Income" (insurers, modarabas, older formats), has its profit or loss on that page. Taken only
+ * when the page carries the income statement's own captions: at least INCOME_FROM_COMPREHENSIVE of
+ * them (revenue, gross profit, profit before tax, taxation, earnings per share ...). The usual
+ * comprehensive income statement, which starts from the profit for the period, prints one or two.
+ */
+function comprehensiveAsIncome(
+  analysis: DocumentAnalysis,
+  candidates: Array<{ index: number; basis: ConsolidationBasis; text: string }>,
+  statements: SelectedStatement[],
+  decisions: PageDecision[],
+): void {
+  for (const { index, basis, text: title } of candidates) {
+    // An income statement of unknown basis may be this basis's: the page is then the usual one.
+    if (statements.some((item) => item.statementType === 'income_statement' && (item.basis === basis || item.basis === 'unknown' || basis === 'unknown'))) continue;
+    const page = analysis.pages[index]!;
+    const text = page.text.normalize('NFKC');
+    const anchors = ANCHORS.income_statement.filter((anchor) => anchor.test(text)).length;
+    const figures = figureLines(text);
+    const decision = decisions[index]!;
+    const reasons = [`title "${title.slice(0, 80)}"`, `${anchors} anchor caption(s)`, `${figures} figure line(s)`, page.kind];
+    if (anchors < INCOME_FROM_COMPREHENSIVE || (page.kind === 'native' && figures < MIN_FIGURE_LINES)) {
+      decision.reasons.push(`${reasons.join(', ')}: comprehensive income without the income statement's captions`);
+      continue;
+    }
+    statements.push({ statementType: 'income_statement', basis, pages: [page.pageNumber] });
+    Object.assign(decision, { class: 'income_statement' as const, basis, selected: true });
+    decision.reasons.push(`${reasons.join(', ')}: comprehensive income read as the income statement (no profit or loss statement for this basis)`);
+  }
 }
 
 /**
@@ -310,10 +461,12 @@ function noteHeading(text: string, words: RegExp, cited: string | undefined): st
   return null;
 }
 
-function titlesIn(segments: string[]): Array<{ type: StatementType; basis: ConsolidationBasis | null; text: string }> {
+function titlesIn(segments: string[], ocr = false): Array<{ type: StatementType; basis: ConsolidationBasis | null; text: string }> {
   const titles: Array<{ type: StatementType; basis: ConsolidationBasis | null; text: string }> = [];
   for (const segment of segments) {
-    for (const candidate of [segment, ...afterCompany(segment)]) {
+    // OCR reads a page border or a smudge before the title as a stray mark ("Z CONDENSED INTERIM ...").
+    const unmarked = [...new Set([segment.replace(STRAY_MARKS, ''), ...(ocr ? [segment.replace(OCR_MARKS, '')] : [])])].filter((item) => item !== segment);
+    for (const candidate of [segment, ...unmarked, ...afterCompany(segment)]) {
       const prefix = TITLE_PREFIX.exec(candidate)?.[0] ?? '';
       const rest = candidate.slice(prefix.length);
       const match = TITLES.map(([type, title]) => ({ type, found: title.exec(rest) })).find((item) => item.found);
@@ -359,6 +512,54 @@ function afterCompany(segment: string): string[] {
   return [...segment.matchAll(COMPANY_SUFFIX), ...segment.matchAll(RUNNING_HEADER)]
     .map((match) => segment.slice(match.index + match[0].length))
     .filter((rest) => rest.length > 0);
+}
+
+/** A heading segment with split and one-letter-wrong title words restored (TITLE_WORDS). */
+export function mended(segment: string): string {
+  let text = segment;
+  for (const split of SPLIT_WORDS) text = text.replace(split, (found) => found.replace(/ /gu, ''));
+  return text.replace(/\p{L}{6,}/gu, (token) => {
+    const lower = token.toLowerCase();
+    const word = TITLE_WORDS.find((candidate) => candidate !== lower && `${candidate}s` !== lower && oneEditApart(lower, candidate));
+    if (!word) return token;
+    return token === token.toUpperCase() ? word.toUpperCase() : word;
+  });
+}
+
+/** One letter inserted, deleted, replaced, or two neighbours swapped. */
+function oneEditApart(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const restA = a.slice(start, endA);
+  const restB = b.slice(start, endB);
+  if (restA.length <= 1 && restB.length <= 1) return true;
+  return restA.length === 2 && restB.length === 2 && restA[0] === restB[1] && restA[1] === restB[0];
+}
+
+/** Two spellings of a name are one entity when their letter pairs mostly agree (OCR noise, "The", "Ltd"). */
+function sameEntity(a: string, b: string): boolean {
+  const key = (name: string) => name.toLowerCase().replace(/\b(?:the|limited|ltd)\b/gu, '').replace(/[^\p{L}]/gu, '');
+  const [x, y] = [key(a), key(b)];
+  if (x.includes(y) || y.includes(x)) return true;
+  const pairs = (word: string) => Array.from({ length: Math.max(0, word.length - 1) }, (_, index) => word.slice(index, index + 2));
+  const left = pairs(x);
+  const right = pairs(y);
+  let shared = 0;
+  for (const pair of left) {
+    const at = right.indexOf(pair);
+    if (at >= 0) {
+      right.splice(at, 1);
+      shared++;
+    }
+  }
+  return (2 * shared) / (left.length + pairs(y).length) >= SAME_ENTITY;
 }
 
 function stripCompany(segment: string): string {
