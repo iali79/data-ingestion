@@ -92,8 +92,28 @@ function rowFrom(region: CottonRegion, district: string, tokens: string[]): Cott
   return { region, district, ...c, flow, factories };
 }
 
+function districtRowFrom(region: CottonRegion, district: string, tokens: string[]): CottonRow | null {
+  if (tokens.length !== TOKENS_PER_ROW - 1) return rowFrom(region, district, tokens);
+
+  // The comparison columns must already be in place for a count cell to be missing.
+  const [difference, direction, percentage] = tokens.slice(FIELDS.length - 1);
+  const noComparison = difference === '-' && direction === '-' && percentage === '-';
+  if (!noComparison && !/^(?:INCREASE|SHORT|\(SHORT\))$/iu.test(direction!)) return null;
+
+  let repaired: CottonRow | null = null;
+  for (const index of FIELDS.keys()) {
+    const row = rowFrom(region, district, tokens.toSpliced(index, 0, '0'));
+    if (!row || row.soldTotal !== row.soldTcp + row.soldExporters + row.soldTextiles ||
+        row.unsold !== row.pressed - row.soldTotal || row.unginned !== row.arrivals - row.pressed) continue;
+    if (repaired && FIELDS.some((field) => repaired![field] !== row[field])) return null;
+    repaired = row;
+  }
+  return repaired;
+}
+
 const TOTAL_LABEL = /^\s*TOTAL OF (PUNJAB|SINDH|PAKISTAN):?\s+(.*)$/iu;
-const DISTRICT = /^\s*(\d{1,2})\s+([A-Z][A-Z .()'&-]*?)\s{2,}(.*)$/u;
+const DISTRICT = /^\s*\d+\s+([A-Z][A-Z .()'&-]*?)\s+((?:-\s+)*[(-]?\d.*)$/u;
+const DISTRICT_START = /^\s*\d+\s+([A-Z][A-Z .()'&-]*)(?=\s|$)/u;
 
 export function parseCottonArrivals(text: string): CottonReport {
   const rows: CottonRow[] = [];
@@ -124,9 +144,9 @@ export function parseCottonArrivals(text: string): CottonReport {
       continue;
     }
     const district = DISTRICT.exec(line);
-    if (!district || /LAST YEAR/iu.test(line)) continue;
-    const name = district[2]!.trim();
-    const row = rowFrom(current, name, district[3]!.trim().split(/\s+/u));
+    const name = (district ?? DISTRICT_START.exec(line))?.[1]?.trim();
+    if (!name || /LAST YEAR/iu.test(line)) continue;
+    const row = district && districtRowFrom(current, name, district[2]!.trim().split(/\s+/u));
     if (!row) {
       checks.push({ id: `${current}:${name}`, ok: false, detail: 'the district row has an unexpected number of columns' });
       continue;
