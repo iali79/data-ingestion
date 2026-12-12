@@ -46,7 +46,7 @@ export interface StatementTable {
   statementType: StatementType;
   basis: ConsolidationBasis;
   pages: number[];
-  method: 'docling-pdf' | 'docling-ocr' | 'mixed';
+  method: 'docling-pdf' | 'docling-ocr' | 'pdf-words' | 'mixed';
   title: string;
   /** Rupees per printed unit; null when the statement prints no unit (see `inheritUnits`). */
   unitScale: number;
