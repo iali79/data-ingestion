@@ -94,6 +94,57 @@ export async function ocrWholePages(pdf: string, pages: PageAnalysis[]): Promise
   );
 }
 
+/**
+ * Why a page's text layer cannot show the statement the page may print, if so:
+ * - `drawn`: next to no text and no raster image, yet the page may carry a statement whose letters
+ *   are drawn as outlines (or a blank-looking page that is not blank); only rendering shows it.
+ * - `garbled`: a text layer most of whose words are not words: an embedded OCR of poor quality over
+ *   a scan ("CO!\"OE NSED INTERIM STAmMENT"), or a font without a usable character map.
+ */
+export function unreadableTextLayer(page: Pick<PageAnalysis, 'kind' | 'chars' | 'imageCoverage' | 'text'>): 'drawn' | 'garbled' | null {
+  if (page.kind === 'blank' || (page.kind === 'native' && page.chars < SCANNED_MAX_CHARS && page.imageCoverage < SCANNED_MIN_COVERAGE)) return 'drawn';
+  if (page.kind !== 'native') return null;
+  const words = page.text.split(/\s+/u).filter((token) => /[A-Za-z]/u.test(token));
+  if (words.length < GARBLED_MIN_WORDS) return null;
+  const garbled = words.filter((token) => !WORD.test(token.replace(/^[.,;:()[\]"'‘’“”*-]+|[.,;:()[\]"'‘’“”*-]+$/gu, ''))).length;
+  return garbled / words.length >= GARBLED_SHARE ? 'garbled' : null;
+}
+
+/** A word as printed: letters (joined by an apostrophe, hyphen, slash or "&"), in lower, upper or title case, or up to three letters in any case. */
+const WORD = /^(?:[a-z]+(?:['’\-/&][a-z]+)*|[A-Z]+(?:['’\-/&][A-Z]+)*|[A-Z][a-z]+(?:['’\-/&][A-Za-z][a-z]*)*|[A-Za-z]{1,3})$/u;
+/** Latin-letter tokens needed to judge a layer; an Urdu page, or a page of figures, has few. */
+const GARBLED_MIN_WORDS = 30;
+/** Share of tokens that are not words from which a layer is garbled. Statement and report pages stay well under a quarter. */
+const GARBLED_SHARE = 0.4;
+/** OCR characters a drawn page's title strip must show; a blank page shows none, a page number a few. */
+const DRAWN_MIN_CHARS = 40;
+
+/**
+ * Stage 1, second look, for a filing whose statements were not all found: pages whose text layer is
+ * unreadable (`unreadableTextLayer`) are read as scans -- their title strip OCRed, and from then on
+ * treated like any scanned page (whole-page OCR, a 300 dpi image for table extraction). A drawn
+ * page keeps its text layer as the overlay, so nothing the layer printed is lost; one whose strip
+ * OCR reads next to nothing stays as it was (blank, or a page number).
+ * Returns whether any page changed.
+ */
+export async function readUnreadablePages(pdf: string, analysis: DocumentAnalysis): Promise<boolean> {
+  const candidates = analysis.pages.flatMap((page) => {
+    const why = unreadableTextLayer(page);
+    // A garbled layer is not kept as an overlay: its stray figures and captions would count as the page's.
+    return why ? [{ page, why, trial: { ...page, kind: 'scanned' as const, overlay: why === 'drawn' ? page.text.trim() : '' } }] : [];
+  });
+  if (candidates.length === 0) return false;
+  await ocrPages(pdf, candidates.map((candidate) => candidate.trial), 'strip');
+  let changed = false;
+  for (const { page, why, trial } of candidates) {
+    const read = trial.text.replace(/\s+/gu, '').length - trial.overlay.replace(/\s+/gu, '').length;
+    if (why === 'drawn' && read < DRAWN_MIN_CHARS) continue;
+    Object.assign(page, trial);
+    changed = true;
+  }
+  return changed;
+}
+
 async function ocrPages(pdf: string, pages: PageAnalysis[], mode: 'strip' | 'page'): Promise<void> {
   const dir = await mkdtemp(path.join(tmpdir(), 'analyse-'));
   try {
