@@ -66,6 +66,9 @@ export async function processFinancialsTask(task: StatementTask): Promise<Financ
   const workDir = await mkdtemp(path.join(tmpdir(), 'filing-'));
   try {
     const { buffer } = await downloadDocument(task.sourceUrl);
+    // The portal serves some filings as an empty 200 response for days and later fixes them, so an empty
+    // body is a failed download to retry, not a document type that will never be readable.
+    if (buffer.length === 0) throw new DocumentExtractionError('download_failed', 'the portal returned an empty file');
     if (buffer.subarray(0, 4).toString('ascii') !== '%PDF') throw new DocumentExtractionError('unsupported_type', 'the filing is not a PDF');
     const pdf = path.join(workDir, 'source.pdf');
     await mkdir(workDir, { recursive: true });
