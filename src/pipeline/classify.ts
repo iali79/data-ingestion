@@ -146,6 +146,9 @@ const OCR_MARKS = /^(?:(?:[^\p{L}\p{N}\s]{1,3}|\p{L}{1,2}|[^\p{Ll}\s]{1,6})\s+){
 const ENTITY_LINE = /^[\p{L}&.,'’() -]{3,80}?\b(?:limited|ltd\.?|modaraba)$/iu;
 const SAME_ENTITY = 0.5;
 const COMPREHENSIVE_TITLE = /statement\s+of\s+(?:other\s+)?comprehensive\s+income/iu;
+const CONTENTS_HEAD = /^(?:table\s+of\s+)?contents$/iu;
+/** "Notes to the Unconsolidated Condensed Interim Financial Statements": the notes' running head names their basis. */
+const NOTES_BASIS = /^notes\s+to\s+(?:and\s+forming\s+part\s+of\s+)?the\s+(?:(?:condensed|interim)\s+)*(un-?consolidated|separate|standalone|consolidated)\s+(?:(?:condensed|interim)\s+)*financial\s+statements\b/iu;
 const NOTES_HEAD = /^notes\s+to\s+(?:and\s+forming\s+part\s+of\s+)?the\b/iu;
 
 /** A year header ("2025 2024"), as the top of a scanned statement shows it. */
@@ -173,10 +176,14 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
     }
     const text = page.text.normalize('NFKC');
     const { segments, joined } = headingCandidates(text);
-    // A heading, not a sentence that wraps to start a line ("unconsolidated financial statements of the Company ...").
-    const banner = segments
-      .map((segment) => BASIS_BANNER.exec(stripCompany(segment)))
-      .find((found) => found && TITLE_TAIL.test(found.input.slice(found[0].length)));
+    // A heading, not a sentence that wraps to start a line ("unconsolidated financial statements of the Company ..."),
+    // nor an entry of a contents page, which lists every section, not the one that starts here.
+    const contents = segments.some((segment) => CONTENTS_HEAD.test(segment));
+    const banner = contents
+      ? undefined
+      : segments
+          .map((segment) => BASIS_BANNER.exec(stripCompany(segment)) ?? NOTES_BASIS.exec(stripCompany(segment)))
+          .find((found) => found && TITLE_TAIL.test(found.input.slice(found[0].length)));
     if (banner) {
       bannerBasis = basisFrom(banner[1]);
       decision.basis = bannerBasis;
@@ -247,6 +254,8 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
         reasons.push(`continues on p.${next.pageNumber}`);
       }
       statements.push({ statementType: type, basis, pages, ...(columns ? { columns } : {}) });
+      // A statement that prints its basis opens that basis's section: the notes after it are its notes.
+      if (titleBasis ?? lineBasis) bannerBasis = basis;
       filer ??= entity;
       decision.class = type;
       decision.basis = basis;

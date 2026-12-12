@@ -219,6 +219,31 @@ describe("page classifier: the filer's statements and their basis", () => {
     expect(result.statements.map((item) => `${item.statementType}:${item.columns?.join('-')}`)).toEqual(['cash_flow:58-10000']);
   });
 
+  it("keeps a note's profit and loss table out of the next basis: the notes are the statements' basis, not a contents entry's", () => {
+    const bank = figures(['Mark-up / return / interest earned', 'Mark-up / return / interest expensed', 'Net mark-up / interest income', 'Fee and commission income', 'Profit before taxation', 'Taxation', 'Profit after taxation']);
+    const bankBalance = figures(['ASSETS', 'Cash and balances with treasury banks', 'Advances', 'TOTAL ASSETS', 'Deposits and other accounts', 'Share capital', 'TOTAL LIABILITIES']);
+    const result = selected([
+      page(1, 'CONTENTS\nUnconsolidated Condensed Interim Statement of Financial Position        3\nNotes to the Unconsolidated Condensed Interim Financial Statements      5\nConsolidated Financial Statements                                       7'),
+      page(2, 'Directors review\nThe Bank grew its deposits.'),
+      page(3, 'UNCONSOLIDATED CONDENSED INTERIM STATEMENT OF FINANCIAL POSITION\nAS AT 31 MARCH 2026\n' + bankBalance),
+      page(4, 'UNCONSOLIDATED CONDENSED INTERIM STATEMENT OF PROFIT AND LOSS ACCOUNT (UN-AUDITED)\n' + bank),
+      page(5, 'NOTES TO THE UNCONSOLIDATED CONDENSED INTERIM FINANCIAL STATEMENTS (UN-AUDITED)\n1.  STATUS AND NATURE OF BUSINESS\n    The Bank is a banking company.'),
+      page(6, '30. SEGMENT INFORMATION\n    Three months period ended 31 March 2026\nProfit and loss account\n' + bank),
+      page(7, 'CONSOLIDATED CONDENSED INTERIM STATEMENT OF FINANCIAL POSITION\nAS AT 31 MARCH 2026\n' + bankBalance),
+      page(8, 'CONSOLIDATED CONDENSED INTERIM STATEMENT OF PROFIT AND LOSS ACCOUNT (UN-AUDITED)\n' + bank),
+    ]);
+    expect(result).toEqual(['balance_sheet/unconsolidated:3', 'income_statement/unconsolidated:4', 'balance_sheet/consolidated:7', 'income_statement/consolidated:8']);
+  });
+
+  it('never takes a basis from a contents page for the statements that follow it', () => {
+    const result = selected([
+      page(1, 'CONTENTS\nUNCONSOLIDATED FINANCIAL STATEMENTS\nCondensed interim statement of financial position        6\nCONSOLIDATED FINANCIAL STATEMENTS\nCondensed interim consolidated statement of financial position        16'),
+      page(2, 'Condensed interim statement of financial position\nAs at September 30, 2026\n' + balance),
+      page(3, 'Condensed interim consolidated statement of financial position\nAs at September 30, 2026\n' + balance),
+    ]);
+    expect(result).toEqual(['balance_sheet/unknown:2', 'balance_sheet/consolidated:3']);
+  });
+
   it('never continues a scanned cash flow onto the statement of changes in equity behind a logo', () => {
     const cashPage = 'QUARRY CEMENT LIMITED\nSTATEMENT OF CASH FLOWS (UNAUDITED)\nDec 2026 Dec 2025\nCash generated from operations 1,200 1,100';
     const equity = 'QUARRY CEMENT LIMITED\nav ‘0 STATEMENT OF CHANGES IN EQUITY (UNAUDITED)\n1,200 1,100 2,300\n1,300 1,400 2,700\n1,500 1,600 3,100\nBalance at the end of the period 4,000 4,100 8,100';
