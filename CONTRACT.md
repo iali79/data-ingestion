@@ -63,6 +63,11 @@ The full shape, with every field, is in [FINANCIALS.md](FINANCIALS.md): the enve
 `log`. The item keys of each period's `income`, `balance`, `cashFlow` and `ratios` are the closed
 lists in [financial-items.json](financial-items.json); a key outside them is a `400`.
 
+`log.diagnosis` gives one code for each of `income`, `balance` and `cash_flow` under `statements`.
+`delivered` means at least one reported figure in any period. Otherwise the code identifies the
+first stage that no candidate table for the statement passed. `codes` lists distinct failure codes
+in statement order. The full vocabulary is in [FINANCIALS.md](FINANCIALS.md).
+
 Each item is `null`, or one of:
 
 - `{ "value", "source": "reported", "page", "text", "checks" }` — read from the filing;
@@ -237,6 +242,7 @@ host_not_allowed`.
 |---|---|
 | `periods` | 40 |
 | `log.drops` | 200 |
+| `log.diagnosis` | 80 characters per code, up to 12 entries in `codes` |
 | `pages` | 150 (pages cited by a line are kept first) |
 | `pages[].text` | 20,000 characters |
 | `label` | 160 characters |

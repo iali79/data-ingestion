@@ -48,7 +48,13 @@ What the ingest webhook receives for each filing. Generated from \`src/financial
     }
   ],
   "pages": [ { "pageNumber": 46, "method": "native", "text": "..." } ],
-  "log": { "timings": { "analyse": 900, "tables": 60000 }, "pagesKept": [], "statements": [], "drops": [] }
+  "log": {
+    "timings": { "analyse": 900, "tables": 60000 }, "pagesKept": [], "statements": [], "drops": [],
+    "diagnosis": {
+      "statements": { "income": "delivered", "balance": "no_pages:not_found", "cash_flow": "no_columns:no_year" },
+      "codes": ["no_pages:not_found", "no_columns:no_year"]
+    }
+  }
 }
 \`\`\`
 
@@ -60,6 +66,19 @@ What the ingest webhook receives for each filing. Generated from \`src/financial
 - \`log\` is what each stage did (timings, pages kept, statements read, values dropped and why,
   cells corrected by R7 with the relations that prove them, relations still failing, plausibility
   warnings S1-S9), for the admin panel's history. It holds labels and reasons, never page text.
+- \`log.diagnosis.statements\` gives a code for each of \`income\`, \`balance\` and \`cash_flow\`.
+  A statement is \`delivered\` when any period contains a reported figure for it. Otherwise the
+  code names the first stage that no candidate table for the statement passed.
+  \`log.diagnosis.codes\` lists the distinct failure codes in statement order.
+  Codes are capped at 80 characters and the list at 12 entries.
+  - \`no_pages:document_empty\`, \`no_pages:not_found\`, \`no_pages:title_without_table\`, or
+    \`no_pages:scan_strip_rejected\` describe page selection.
+  - \`no_grid\`, \`no_rows\`, \`no_columns:<reason>\`, and \`no_labels\` describe table and label
+    extraction. Column reasons are \`duplicate_period\`, \`out_of_window\`, \`no_year\`, \`no_length\`,
+    \`invalid_date\` and \`other\`.
+  - \`dropped:identity:<rule id>\` gives the first recorded failed identity for the statement.
+    Otherwise \`dropped:V6\` indicates that an item lacked an arithmetic check, and \`dropped:other\`
+    covers other validation outcomes.
 - \`checks\` lists the rules that confirmed a printed figure (RULEBOOK.md): \`A1\` its table adds up,
   \`I1\`-\`I5\`/\`B1\`-\`B5\`/\`F4\`/\`F5\` an accounting identity holds, \`X1\`-\`X5\` it agrees with another
   statement, \`E1\` EPS agrees with profit across columns. **Every reported figure is delivered with at

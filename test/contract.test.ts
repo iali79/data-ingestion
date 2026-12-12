@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { encodeBody } from '../src/client.js';
 import {
   EXTRACTOR_VERSION,
   LIMITS,
@@ -10,8 +11,11 @@ import {
   type ClaimedTask,
 } from '../src/contract.js';
 import { DocumentExtractionError } from '../src/errors.js';
+import { financialsPayload } from '../src/financials/payload.js';
+import { financialsLog } from '../src/financials/task.js';
 import { assertAllowedDocumentUrl } from '../src/http.js';
 import { parseFinancialStatements } from '../src/parser.js';
+import type { FilingResult } from '../src/pipeline/filing.js';
 import { processTask } from '../src/process.js';
 
 describe('derived ratio lines', () => {
@@ -83,6 +87,46 @@ describe('document host allowlist', () => {
 });
 
 describe('contract shaping', () => {
+  it('adds bounded statement diagnosis using evidence beyond the detailed log limits', () => {
+    const result: FilingResult = {
+      periods: [],
+      evidence: Array.from({ length: LIMITS.pages + 1 }, (_, index) => ({
+        pageNumber: index + 1,
+        method: 'pdftotext',
+        text: 'x'.repeat(LIMITS.pageTextChars + 1),
+      })),
+      analysis: { pageCount: LIMITS.pages + 1, ms: 0, pages: [] },
+      classification: { pages: [], statements: [{ statementType: 'cash_flow', basis: 'unknown', pages: [1] }], notes: [], selectedPages: [1] },
+      statements: [{
+        statementType: 'cash_flow', basis: 'unknown', pages: [1], method: 'docling-pdf', unitScale: 1,
+        columns: [{ header: '2025', periodEnd: '2025-12-31', months: 12, kept: true }],
+        rows: 1, matched: 1, confirmedRows: 0, unmatched: [], problems: [],
+      }],
+      drops: [
+        ...Array.from({ length: 200 }, () => ({ item: 'revenue', reason: 'negative for 2025-12-31' })),
+        { item: 'cash_at_end', reason: 'V6: no check confirms it (2025-12-31/12)' },
+      ],
+      corrections: [], unresolved: [], plausibility: [], timings: {},
+    };
+    const { document, periods, pages, schemaVersion, extractorVersion } = financialsPayload({
+      symbol: 'ABC', reportType: 'annual', periodEnded: '2025-12-31', sourceUrl: 'https://financials.psx.com.pk/lib/DownloadPDF.php?id=1',
+    }, result);
+    const log = financialsLog(result);
+    expect(log.diagnosis).toEqual({
+      statements: { income: 'no_pages:not_found', balance: 'no_pages:not_found', cash_flow: 'dropped:V6' },
+      codes: ['no_pages:not_found', 'dropped:V6'],
+    });
+    expect(log.diagnosis.codes.length).toBeLessThanOrEqual(12);
+    for (const code of [...Object.values(log.diagnosis.statements), ...log.diagnosis.codes]) {
+      expect(code.length).toBeLessThanOrEqual(80);
+    }
+    expect(log.drops).toHaveLength(200);
+    expect(pages).toHaveLength(LIMITS.pages);
+    expect(pages[0]?.text).toHaveLength(LIMITS.pageTextChars);
+    const body = encodeBody({ schemaVersion, extractorVersion, taskId: '1', leaseToken: 'x'.repeat(64), outcome: 'extracted', document, periods, pages, log });
+    expect(Buffer.byteLength(body)).toBeLessThan(8_000_000);
+  });
+
   it('serialises a line with an ISO date and capped strings', () => {
     const payload = toLinePayload({
       statementType: 'income_statement',

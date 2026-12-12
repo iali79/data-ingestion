@@ -1,6 +1,8 @@
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { diagnoseFiling, type FilingDiagnosis } from './diagnosis.js';
+import { diagnosisReport } from './diagnosis-report.js';
 import { buildPeriods, droppedItemKeys, type PeriodFigures, type ReportedValue } from './financials/derive.js';
 import { runCommand } from './extraction.js';
 import type { DocumentAnalysis, PageAnalysis } from './pipeline/analyse.js';
@@ -19,6 +21,8 @@ import { countFigures, scorePeriods, type AnswerKey, type Score } from './score.
  * Offline replay of stage 6 onward over saved evaluation artifacts: no Docling, no OCR, no network.
  *
  *   node dist/replay.js [--rebuild] <corpusDir> [outJson] [answerKey.json ...]
+ *
+ * The diagnosis table is included in outJson when provided, or written to diagnosis.md in corpusDir.
  *
  * `corpusDir` holds downloaded "Evaluate" workflow artifacts: `run-<id>/evaluation-<n>/<SYMBOL-ID>/`
  * with the stage outputs a run wrote (statements.json, tables.json, classification.json,
@@ -94,6 +98,7 @@ export interface CrossColumnFailure {
 }
 
 export interface FilingMetrics extends FilingMeta {
+  diagnosis: FilingDiagnosis;
   run: string;
   dir: string;
   tables: number;
@@ -304,9 +309,9 @@ export async function readAnswerKeys(files: string[]): Promise<AnswerKey> {
  * Stage 1's view of the pages the note readers use: page kinds from analysis.json, and for native
  * pages their `pdftotext -layout` text from source.pdf (analysis.json keeps only 200 characters).
  */
-async function replayAnalysis(dir: string): Promise<DocumentAnalysis> {
+async function replayAnalysis(dir: string): Promise<DocumentAnalysis | null> {
   const saved = await readJson<{ pageCount: number; ms: number; pages: Array<Omit<PageAnalysis, 'text' | 'overlay'> & { head?: string }> }>(path.join(dir, 'analysis.json'));
-  if (!saved) return { pageCount: 0, ms: 0, pages: [] };
+  if (!saved) return null;
   let texts: string[] = [];
   try {
     texts = (await runCommand('pdftotext', ['-layout', path.join(dir, 'source.pdf'), '-'])).stdout.split('\f');
@@ -322,6 +327,7 @@ async function replayAnalysis(dir: string): Promise<DocumentAnalysis> {
 }
 
 export interface Replayed {
+  diagnosis: FilingDiagnosis;
   values: ReportedValue[];
   notes: ReportedValue[];
   summaries: StatementSummary[];
@@ -341,7 +347,8 @@ export interface ReplayOptions {
 
 /** Stage 6 onward for one saved filing, as extractFilingFinancials runs it (stage 5 onward with `rebuild`). */
 export async function replayFiling(dir: string, options: ReplayOptions = {}): Promise<Replayed | null> {
-  const analysis = await replayAnalysis(dir);
+  const savedAnalysis = await replayAnalysis(dir);
+  const analysis = savedAnalysis ?? { pageCount: 0, ms: 0, pages: [] };
   const classification = await readJson<Classification>(path.join(dir, 'classification.json'));
   const grids = await readJson<TableExtraction>(path.join(dir, 'tables.json'));
   const pages = grids?.pages ?? [];
@@ -365,7 +372,14 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
   const { values, summaries, corrections, unresolved } = verified;
   const notes = classification ? readNotes(classification.notes, pages, analysis, verified.tables, values, drops) : [];
   const periods = buildPeriods([...values, ...notes], () => null, droppedItemKeys(drops));
-  return { values, notes, summaries, drops, periods, tables: verified.tables, corrections, unresolved };
+  const diagnosis = diagnoseFiling({
+    periods,
+    analysis: savedAnalysis,
+    classification: classification ?? { pages: [], statements: tables },
+    statements: summaries,
+    drops,
+  });
+  return { values, notes, summaries, drops, periods, tables: verified.tables, corrections, unresolved, diagnosis };
 }
 
 /**
@@ -439,6 +453,7 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
   const checked = values.filter((value) => value.checks?.length).length;
   return {
     ...meta,
+    diagnosis: replayed.diagnosis,
     run: filing.run,
     dir: filing.dir,
     tables: tables.length,
@@ -541,8 +556,10 @@ async function main(): Promise<void> {
     }),
   );
   const metrics = measured.filter((item): item is FilingMetrics => item !== null);
-  console.log(report(metrics));
-  if (outJson) await writeFile(outJson, JSON.stringify({ corpus: path.resolve(corpusDir), rebuild, filings: metrics }, null, 1));
+  const diagnosis = diagnosisReport(filings.map(({ id }, index) => ({ id, diagnosis: measured[index]?.diagnosis ?? null })));
+  console.log(`${report(metrics)}\n\n${diagnosis.markdown}`);
+  if (outJson) await writeFile(outJson, JSON.stringify({ corpus: path.resolve(corpusDir), rebuild, filings: metrics, diagnosisCounts: diagnosis.counts }, null, 1));
+  else await writeFile(path.join(corpusDir, 'diagnosis.md'), diagnosis.markdown);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

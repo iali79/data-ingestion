@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EXTRACTOR_VERSION, LIMITS, type ClaimedTask } from '../contract.js';
+import { diagnoseFiling, type FilingDiagnosis } from '../diagnosis.js';
 import { DocumentExtractionError, type ExtractionErrorCode } from '../errors.js';
 import { downloadDocument } from '../extraction.js';
 import { extractFilingFinancials, type FilingResult } from '../pipeline/filing.js';
@@ -15,6 +16,7 @@ import { FINANCIALS_SCHEMA_VERSION, financialsPayload, type FinancialsPayload } 
  * "runtime"`), so no price is looked up here.
  */
 export interface FinancialsLog {
+  diagnosis: FilingDiagnosis;
   timings: Record<string, number>;
   pagesKept: Array<{ page: number; class: string; basis: string; topic?: string }>;
   statements: Array<{
@@ -89,6 +91,7 @@ export async function processFinancialsTask(task: StatementTask): Promise<Financ
 /** What each stage did, for the admin panel's history. Labels and reasons only, never page text. */
 export function financialsLog(result: FilingResult): FinancialsLog {
   return {
+    diagnosis: diagnoseFiling(result),
     timings: result.timings,
     pagesKept: result.classification.pages
       .filter((page) => page.selected)

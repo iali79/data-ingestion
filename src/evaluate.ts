@@ -1,5 +1,7 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { diagnoseFiling, type FilingDiagnosis } from './diagnosis.js';
+import { diagnosisReport } from './diagnosis-report.js';
 import type { PeriodFigures } from './financials/derive.js';
 import { financialsPayload } from './financials/payload.js';
 import { downloadDocument } from './extraction.js';
@@ -49,11 +51,13 @@ async function main(): Promise<void> {
 
   const rows: string[] = [];
   const details: string[] = [];
+  const diagnoses: Array<{ id: string; diagnosis: FilingDiagnosis | null }> = [];
   const totals = { expected: 0, correct: 0, wrong: 0 };
   for (const sample of samples) {
     const started = Date.now();
     const id = idOf(sample);
-    const workDir = path.join(outDir, `${sample.symbol}-${id}`);
+    const filingId = `${sample.symbol}-${id}`;
+    const workDir = path.join(outDir, filingId);
     try {
       const pdf = await obtainPdf(sample.url, id, workDir);
       // As in production: market-based items are left to the server (source "runtime").
@@ -75,14 +79,18 @@ async function main(): Promise<void> {
         `| ${sample.reportType} ${sample.periodEnded} | [${id}](${sample.url}) | ${kept}/${result.analysis.pageCount}${scanned ? ` (${scanned} scanned)` : ''} | ${result.periods.map(periodName).join(', ')} | ${counts.reported} | ${counts.derived} | ${counts.empty} | ${result.drops.length} | ${unmatched} | ${score ? `${score.correct}/${score.expected}${score.wrong.length ? ` (**${score.wrong.length} wrong**)` : ''}` : '-'} | ${seconds}s |`,
       );
       details.push(detail(sample, id, result, score));
+      diagnoses.push({ id: filingId, diagnosis: diagnoseFiling(result) });
       console.log(`${sample.symbol} ${id} ${sample.periodEnded}: pages=${kept}/${result.analysis.pageCount} periods=${result.periods.length} reported=${counts.reported} derived=${counts.derived} null=${counts.empty} dropped=${result.drops.length}${score ? ` score=${score.correct}/${score.expected} wrong=${score.wrong.length}` : ''} ${seconds}s ${JSON.stringify(result.timings)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message.slice(0, 160) : 'failed';
+      diagnoses.push({ id: filingId, diagnosis: null });
       rows.push(`| ${sample.reportType} ${sample.periodEnded} | [${id}](${sample.url}) | FAILED: ${message} | | | | | | | | |`);
       console.log(`${sample.symbol} ${id}: FAILED ${message}`);
     }
   }
 
+  const { markdown: diagnosisSummary } = diagnosisReport(diagnoses);
+  console.log(`\n${diagnosisSummary}`);
   const accuracy = totals.expected > 0 ? ` Answer key: **${totals.correct}/${totals.expected}** hand-checked figures correct, **${totals.wrong}** wrong.` : '';
   const summary = [
     '## Financials extraction (dry run, nothing sent to the ingest API)',
@@ -93,6 +101,7 @@ async function main(): Promise<void> {
     '|---|---|---|---|---|---|---|---|---|---|---|',
     ...rows,
     '',
+    diagnosisSummary,
   ].join('\n');
   await writeFile(path.join(outDir, 'summary.md'), `${summary}\n${details.join('\n')}`);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
