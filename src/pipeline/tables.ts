@@ -2,11 +2,14 @@ import { readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../extraction.js';
+import { columnLayout, parseFigure, toGrid } from './normalize.js';
 import type { PageSubset } from './subset.js';
+import { parseBboxPages, printedFigures, wordsGrid, type WordsPage } from './words-grid.js';
 
 /**
  * Stage 4 -- table extraction. Runs the Docling sidecar (`python -m docstage tables`) over the page
- * subset and maps its output back to the filing's page numbers.
+ * subset and maps its output back to the filing's page numbers. A native page whose Docling reading
+ * is unusable is read again from its word boxes (rule T2, words-grid.ts).
  *
  * The sidecar is located through the environment, so the same code runs on a runner and locally:
  *   DOCSTAGE_PYTHON  python executable with docling installed (default: python3)
@@ -41,7 +44,8 @@ export interface PageText {
 
 export interface PageTables {
   pageNumber: number;
-  method: 'docling-pdf' | 'docling-ocr';
+  /** `pdf-words`: a native page read from its text layer's word boxes, Docling's grid being unusable (T2). */
+  method: 'docling-pdf' | 'docling-ocr' | 'pdf-words';
   width: number;
   height: number;
   texts: PageText[];
@@ -82,7 +86,74 @@ export async function extractTables(subset: PageSubset, dir: string): Promise<Ta
     PYTHONPATH: process.env.DOCSTAGE_PATH ?? path.resolve('python'),
     HF_HUB_OFFLINE: '1',
   });
-  return fromSidecar(JSON.parse(await readFile(out, 'utf8')) as SidecarOutput, subset);
+  const extraction = fromSidecar(JSON.parse(await readFile(out, 'utf8')) as SidecarOutput, subset);
+  if (!subset.nativePdf) return extraction;
+  const words = new Map<number, WordsPage>();
+  try {
+    const xml = (await runCommand('pdftotext', ['-bbox', subset.nativePdf, '-'])).stdout;
+    parseBboxPages(xml).forEach((page, index) => {
+      const pageNumber = subset.nativePages[index];
+      if (pageNumber !== undefined) words.set(pageNumber, page);
+    });
+  } catch {
+    // No word boxes: every page keeps Docling's reading.
+    return extraction;
+  }
+  return readUnusablePages(extraction, words);
+}
+
+/** Docling's text for a font it cannot decode: one "MT<character code>" per glyph. */
+const GLYPH_CODES = /(?:MT\d{2,3}){3,}/u;
+/** Entries a usable statement table has in its caption column and in each of at least two value columns. */
+const MIN_CELLS = 5;
+/** Figures a page's text layer must print before a grid without them counts as having missed them. */
+const MIN_PRINTED_FIGURES = 4 * MIN_CELLS;
+
+/**
+ * Rule T2: Docling's reading of a native page is unusable when its tables' text is glyph codes, or when no
+ * table it found has a caption column and two value columns of figures although the page's text
+ * layer prints many figures. Scanned pages are never judged here: they have no text layer.
+ */
+export function doclingUnusable(page: PageTables, words: WordsPage): 'glyph-codes' | 'no-statement-table' | null {
+  if (page.method !== 'docling-pdf') return null;
+  // Only the tables count: a page whose logo or footer font is undecodable has readable tables.
+  if (page.tables.some((table) => table.cells.some((cell) => GLYPH_CODES.test(cell.text)))) return 'glyph-codes';
+  if (printedFigures(words) < MIN_PRINTED_FIGURES) return null;
+  return page.tables.some(statementTable) ? null : 'no-statement-table';
+}
+
+/** A caption column and two value columns, each with at least MIN_CELLS entries. */
+function statementTable(table: PageTable): boolean {
+  const grid = toGrid(table);
+  const layout = columnLayout(grid);
+  const count = (col: number, test: (text: string) => boolean) => {
+    let n = 0;
+    for (let r = grid.bodyStart; r < grid.rows; r++) if (test(grid.cell(r, col).replace(/\s+/gu, ' ').trim())) n++;
+    return n;
+  };
+  const captions = count(layout.label, (text) => /[a-z]{3}/iu.test(text) && parseFigure(text) === null);
+  const valued = layout.values.filter((col) => count(col, (text) => text !== '' && parseFigure(text) !== null) >= MIN_CELLS);
+  return captions >= MIN_CELLS && valued.length >= 2;
+}
+
+/**
+ * Each native page Docling read unusably (T2) is read from its word boxes instead, when they give
+ * something better: any table with two value columns where Docling's text is glyph codes, a
+ * statement table where Docling found none. Every other page is returned exactly as Docling read it.
+ */
+export function readUnusablePages(extraction: TableExtraction, words: Map<number, WordsPage>): TableExtraction {
+  const pages = extraction.pages.map((page) => {
+    const found = words.get(page.pageNumber);
+    // The word boxes must be of the same page geometry as Docling's, or the title block (matched
+    // to the table by position) would not line up.
+    if (!found || Math.abs(found.width - page.width) > 1 || Math.abs(found.height - page.height) > 1) return page;
+    const why = doclingUnusable(page, found);
+    if (!why) return page;
+    const grid = wordsGrid(found);
+    if (grid.tables.length === 0 || (why === 'no-statement-table' && !grid.tables.some(statementTable))) return page;
+    return { ...page, method: 'pdf-words' as const, texts: grid.texts, tables: grid.tables };
+  });
+  return { ...extraction, pages };
 }
 
 /** Maps the sidecar's pages (native.pdf page index, image file) back to the filing's page numbers. */

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DocumentAnalysis, PageAnalysis } from '../src/pipeline/analyse.js';
 import { compare } from '../src/crosscheck.js';
 import { classifyPages } from '../src/pipeline/classify.js';
+import { needsWholePages } from '../src/pipeline/filing.js';
 import { matchRows, normalizeLabel } from '../src/pipeline/labels.js';
 import { buildStatementTable, describeColumns, expandShortDates, parseFigure, splitSideBySide, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
 import type { PageTables, TableCell } from '../src/pipeline/tables.js';
@@ -80,6 +81,187 @@ describe('page classifier', () => {
   it('reads a title after a company name, as OCR prints a letterhead', () => {
     const scanned = classifyPages({ pageCount: 1, ms: 0, pages: [page(1, 'ADAM SUGAR MILLS LIMITED STATEMENT OF FINANCIAL POSITION\nAS AT SEPTEMBER 30, 2018\n2018 2017\nProperty, plant and equipment 6 1,814,627,166', 'scanned')] });
     expect(scanned.statements.map((item) => item.statementType)).toEqual(['balance_sheet']);
+  });
+});
+
+describe('page classifier: title variants and damaged titles', () => {
+  const types = (text: string, kind: PageAnalysis['kind'] = 'native') => classifyPages({ pageCount: 1, ms: 0, pages: [page(1, text, kind)] }).statements.map((item) => item.statementType);
+  const income = figures(['Sales - net', 'Cost of sales', 'Gross profit', 'Profit before taxation', 'Taxation', 'Profit for the period', 'Earnings per share']);
+  const balance = figures(['NON-CURRENT ASSETS', 'Property, plant and equipment', 'Trade debts', 'TOTAL ASSETS', 'Share capital', 'CURRENT LIABILITIES', 'TOTAL EQUITY AND LIABILITIES']);
+  const cash = figures(['CASH FLOWS FROM OPERATING ACTIVITIES', 'Cash generated from operations', 'Net cash used in investing activities', 'Net cash used in financing activities', 'Net increase in cash', 'Cash and cash equivalents at the end of the period']);
+
+  it('reads a title wrapped over two lines', () => {
+    // A running header and page number above the title: the words read once (undoubled) start with them.
+    expect(types('  10      Half Yearly Report June 2026\n\nCondensed Interim Profit and Loss\nAccount (Un-audited)\nFor the three and six months period ended June 30, 2026\n' + income)).toEqual(['income_statement']);
+    expect(types('  12      Half Yearly Report June 2026\n\nCondensed Interim Statement of Cash\nFlows (Un-audited)\nFor the six months period ended June 30, 2026\n' + cash)).toEqual(['cash_flow']);
+  });
+
+  it('reads "&" for "and", and the profit or loss statement worded in reverse', () => {
+    expect(types('PEBBLE TEXTILE MILLS LIMITED.\nPROFIT & LOSS ACCOUNT (UN-AUDITED)\n' + income)).toEqual(['income_statement']);
+    expect(types('Condensed Interim Statement of Profit or Loss & Other\nComprehensive Income(Un-audited)\n' + income)).toEqual(['income_statement']);
+    expect(types('Statement of Profit or Loss & other Comprehensive Income\nFor the year ended June 30, 2026\n' + income)).toEqual(['income_statement']);
+    expect(types('CONDENSED INTERIM PROFIT OR LOSS STATEMENT ((UN-AUDITED))\n' + income)).toEqual(['income_statement']);
+    // Still not a title: the auditor's sentence listing the statements.
+    expect(types('We have reviewed the statement of profit or loss & other comprehensive income, and notes\n' + income)).toEqual([]);
+  });
+
+  it('reads a title printed with ligatures, a split word, a misspelt word or a closing full stop', () => {
+    expect(types('Statement of Proﬁt or Loss\nFor the year ended June 30, 2026\n' + income)).toEqual(['income_statement']);
+    expect(types('STA TEMENT OF CASH FLOWS\nFOR THE YEAR ENDED JUNE 30, 2026\n' + cash)).toEqual(['cash_flow']);
+    expect(types('   CONDENSED INTERIM UNCONSOLIDATED\n      C A S H F LO W S TAT E M E N T ( U N AU D I T E D)\n' + cash)).toEqual(['cash_flow']);
+    expect(types('CONDENSED INERIM STATEMENT OF FINANCIAL POSITION\nAS AT SEPTEMBER 30, 2026\n' + balance)).toEqual(['balance_sheet']);
+    expect(types('STATEMENT OF PROFIT OR LOSS AND OTHER COMPERHENSIVE INCOME.\n' + income)).toEqual(['income_statement']);
+    expect(types('STATEMENT OF CASH FLOW.\nFOR THE QUARTER ENDED MARCH 31, 2026\n' + cash)).toEqual(['cash_flow']);
+  });
+
+  it('reads a scanned title between stray marks the OCR made of a border', () => {
+    expect(types('PEBBLE JUTE MILLS LIMITED\nZ CONDENSED INTERIM STATEMENT OF PROFIT OR LOSS (UN-AUDITED) |\nNine Months Ended\n31.03.2026 31.03.2025\nSALES', 'scanned')).toEqual(['income_statement']);
+    expect(types('Harbour Life Assurance Limited\n\nCondensed Interim Statement of Financial Position <—@\nAs at September 30, 2026\n2026 2025\nProperty and equipment 6 216,100 220,150', 'scanned')).toEqual(['balance_sheet']);
+  });
+
+  it('never reads a sentence of a review report listing the statements as a title, even with years on the page', () => {
+    expect(types('Harbour Life Assurance Limited\nstatement of profit or loss and other comprehensive income, condensed interim statement of\nchanges in equity for the periods ended 2026 and 2025', 'scanned')).toEqual([]);
+  });
+
+  it("never takes an insurer's window takaful statements for the company's", () => {
+    const window = 'Harbour Life Assurance Limited\nCondensed Interim Statement of Financial Position\nWindow Takaful Operations (Un-audited)\nAs at September 30, 2026\n' + balance;
+    expect(types(window)).toEqual([]);
+  });
+
+  it('never reads a multi-year financial summary as a statement', () => {
+    const summary = 'COMPARATIVE FINANCIAL SUMMARY\n   Balance Sheet\nYear Ended June 30.   2021   2022   2023   2024   2025   2026\n' + balance;
+    const result = classifyPages({ pageCount: 2, ms: 0, pages: [page(1, summary), page(2, 'Statement of Financial Position\nAs at June 30, 2026\n' + balance)] });
+    expect(result.statements.map((item) => `${item.statementType}:${item.pages.join('+')}`)).toEqual(['balance_sheet:2']);
+  });
+
+  it('reads the comprehensive income statement as the income statement when no profit or loss statement is printed', () => {
+    const insurer = figures(['Net premium revenue', 'Net insurance benefits', 'Investment income', 'Profit before tax', 'Taxation', 'Profit after tax', 'Earnings per share']);
+    const result = classifyPages({
+      pageCount: 2,
+      ms: 0,
+      pages: [
+        page(1, 'CONDENSED INTERIM STATEMENT OF FINANCIAL POSITION\nAS AT 30 SEPTEMBER 2026\n' + balance),
+        page(2, 'CONDENSED INTERIM STATEMENT OF\nCOMPREHENSIVE INCOME (UN-AUDITED)\nFOR THE NINE MONTHS PERIOD ENDED 30 SEPTEMBER 2026\n' + insurer),
+      ],
+    });
+    expect(result.statements.map((item) => `${item.statementType}:${item.pages.join('+')}`)).toEqual(['balance_sheet:1', 'income_statement:2']);
+  });
+
+  it('leaves the comprehensive income statement alone when it only restates the profit, or a profit or loss statement exists', () => {
+    const restated = 'STATEMENT OF COMPREHENSIVE INCOME\nFOR THE YEAR ENDED JUNE 30, 2026\n' + figures(['Profit after taxation', 'Items that will not be reclassified', 'Remeasurement of defined benefit plan', 'Related tax', 'Other comprehensive income', 'Total comprehensive income for the year']);
+    expect(types(restated)).toEqual([]);
+    const both = classifyPages({ pageCount: 2, ms: 0, pages: [page(1, 'STATEMENT OF PROFIT OR LOSS\n' + income), page(2, 'STATEMENT OF COMPREHENSIVE INCOME\n' + income)] });
+    expect(both.statements.map((item) => `${item.statementType}:${item.pages.join('+')}`)).toEqual(['income_statement:1']);
+  });
+});
+
+describe("page classifier: the filer's statements and their basis", () => {
+  const selected = (pages: PageAnalysis[]) => classifyPages({ pageCount: pages.length, ms: 0, pages }).statements.map((item) => `${item.statementType}/${item.basis}:${item.pages.join('+')}`);
+  const balance = figures(['NON-CURRENT ASSETS', 'Property, plant and equipment', 'Trade debts', 'TOTAL ASSETS', 'Certificate capital', 'CURRENT LIABILITIES', 'TOTAL EQUITY AND LIABILITIES']);
+  const income = figures(['Sales - net', 'Cost of sales', 'Gross profit', 'Profit before taxation', 'Taxation', 'Profit for the period', 'Earnings per share']);
+  const cash = figures(['CASH FLOWS FROM OPERATING ACTIVITIES', 'Cash generated from operations', 'Net cash used in investing activities', 'Net cash used in financing activities', 'Net increase in cash', 'Cash and cash equivalents at the end of the period']);
+
+  it("reads a modaraba's profit or loss account by its own captions", () => {
+    const modaraba = figures(['Rental income', 'Administrative expenses', 'Profit/(loss) before income tax', 'Income tax expense', 'Profit for the period', 'Earnings / (loss) per certificate']);
+    expect(selected([page(1, 'ORCHID LEASING MODARABA\nCONDENSED INTERIM PROFIT AND LOSS ACCOUNT\n' + modaraba)])).toEqual(['income_statement/unknown:1']);
+  });
+
+  it("never takes the statements of another entity appended to the filing for the filer's", () => {
+    const result = selected([
+      page(1, 'ORCHID LEASING MODARABA\nCONDENSED INTERIM BALANCE SHEET\n' + balance),
+      page(2, 'ORCHID LEASING MODARABA\nCONDENSED INTERIM CASH FLOW STATEMENT\n' + cash),
+      page(3, 'SAFFRON WEAVING LIMITED\nCONDENSED INTERIM PROFIT AND LOSS ACCOUNT\n' + income),
+    ]);
+    expect(result).toEqual(['balance_sheet/unknown:1', 'cash_flow/unknown:2']);
+  });
+
+  it('reads the same name with OCR noise as the same entity', () => {
+    const result = selected([
+      page(1, 'ORCHID LEASING MODARABA\nCONDENSED INTERIM BALANCE SHEET\n' + balance),
+      page(2, 'ORCHlD LEASlNG MODARABA\nCONDENSED INTERIM PROFIT AND LOSS ACCOUNT\n' + income),
+    ]);
+    expect(result).toEqual(['balance_sheet/unknown:1', 'income_statement/unknown:2']);
+  });
+
+  it('reads a scanned title behind the letters OCR made of a logo, and two title words run together', () => {
+    const scanned = (title: string) => selected([page(1, `QUARRY CEMENT LIMITED\n${title}\nFOR THE HALF YEAR ENDED DECEMBER 31, 2026\nDec 2026 Dec 2025\nSales 1,200 1,100`, 'scanned')]);
+    expect(scanned('4 QCL STATEMENT OF PROFIT OR LOSS (UNAUDITED)')).toEqual(['income_statement/unknown:1']);
+    expect(scanned('sd Statement of Cash Flows')).toEqual(['cash_flow/unknown:1']);
+    expect(selected([page(1, 'Condensed Interim Statement of Cashflows (Un-Audited)\n' + cash)])).toEqual(['cash_flow/unknown:1']);
+    expect(selected([page(1, 'STATEMENT OF FINANCIALPOSITION\nAs at June 30, 2026\n' + balance)])).toEqual(['balance_sheet/unknown:1']);
+  });
+
+  it('takes the basis from a line of its own above the title', () => {
+    const result = selected([
+      page(1, 'CONDENSED INTERIM UNCONSOLIDATED\nSTATEMENT OF FINANCIAL POSITION\nAS AT SEPTEMBER 30, 2026\n' + balance),
+      page(2, 'CONDENSED INTERIM CONSOLIDATED\nSTATEMENT OF FINANCIAL POSITION\nAS AT SEPTEMBER 30, 2026\n' + balance),
+    ]);
+    expect(result).toEqual(['balance_sheet/unconsolidated:1', 'balance_sheet/consolidated:2']);
+  });
+
+  it('never takes a sentence that wraps to start with a basis for a basis banner', () => {
+    const result = selected([
+      page(1, 'unconsolidated financial statements of the Company for the year ended June 30, 2026, except as stated below.\nOther text.'),
+      page(2, 'STATEMENT OF FINANCIAL POSITION\nAS AT DECEMBER 31, 2026\n' + balance),
+    ]);
+    expect(result).toEqual(['balance_sheet/unknown:2']);
+  });
+
+  it("never reads a statement title under a notes heading as the statement (a note's disclosure)", () => {
+    const note = 'NOTES TO THE CONDENSED INTERIM FINANCIAL STATEMENTS\nFOR THE NINE MONTHS ENDED MARCH 31, 2026\nCondensed interim statement of profit or loss\n' + income;
+    expect(selected([page(1, note)])).toEqual([]);
+  });
+
+  it('reads only its own half of a page shared with a statement of changes in equity whose title wraps', () => {
+    const half = (text: string) => text.split('\n').map((line) => `${' '.repeat(60)}${line}`).join('\n');
+    const text = `${'Condensed Interim Statement of Changes'.padEnd(60)}Condensed Interim Statement of Cash Flows (Un-audited)\nin Equity (Un-audited)\n${half(cash)}`;
+    const result = classifyPages({ pageCount: 1, ms: 0, pages: [page(1, text)] });
+    expect(result.statements.map((item) => `${item.statementType}:${item.columns?.join('-')}`)).toEqual(['cash_flow:58-10000']);
+  });
+
+  it("keeps a note's profit and loss table out of the next basis: the notes are the statements' basis, not a contents entry's", () => {
+    const bank = figures(['Mark-up / return / interest earned', 'Mark-up / return / interest expensed', 'Net mark-up / interest income', 'Fee and commission income', 'Profit before taxation', 'Taxation', 'Profit after taxation']);
+    const bankBalance = figures(['ASSETS', 'Cash and balances with treasury banks', 'Advances', 'TOTAL ASSETS', 'Deposits and other accounts', 'Share capital', 'TOTAL LIABILITIES']);
+    const result = selected([
+      page(1, 'CONTENTS\nUnconsolidated Condensed Interim Statement of Financial Position        3\nNotes to the Unconsolidated Condensed Interim Financial Statements      5\nConsolidated Financial Statements                                       7'),
+      page(2, 'Directors review\nThe Bank grew its deposits.'),
+      page(3, 'UNCONSOLIDATED CONDENSED INTERIM STATEMENT OF FINANCIAL POSITION\nAS AT 31 MARCH 2026\n' + bankBalance),
+      page(4, 'UNCONSOLIDATED CONDENSED INTERIM STATEMENT OF PROFIT AND LOSS ACCOUNT (UN-AUDITED)\n' + bank),
+      page(5, 'NOTES TO THE UNCONSOLIDATED CONDENSED INTERIM FINANCIAL STATEMENTS (UN-AUDITED)\n1.  STATUS AND NATURE OF BUSINESS\n    The Bank is a banking company.'),
+      page(6, '30. SEGMENT INFORMATION\n    Three months period ended 31 March 2026\nProfit and loss account\n' + bank),
+      page(7, 'CONSOLIDATED CONDENSED INTERIM STATEMENT OF FINANCIAL POSITION\nAS AT 31 MARCH 2026\n' + bankBalance),
+      page(8, 'CONSOLIDATED CONDENSED INTERIM STATEMENT OF PROFIT AND LOSS ACCOUNT (UN-AUDITED)\n' + bank),
+    ]);
+    expect(result).toEqual(['balance_sheet/unconsolidated:3', 'income_statement/unconsolidated:4', 'balance_sheet/consolidated:7', 'income_statement/consolidated:8']);
+  });
+
+  it('never takes a basis from a contents page for the statements that follow it', () => {
+    const result = selected([
+      page(1, 'CONTENTS\nUNCONSOLIDATED FINANCIAL STATEMENTS\nCondensed interim statement of financial position        6\nCONSOLIDATED FINANCIAL STATEMENTS\nCondensed interim consolidated statement of financial position        16'),
+      page(2, 'Condensed interim statement of financial position\nAs at September 30, 2026\n' + balance),
+      page(3, 'Condensed interim consolidated statement of financial position\nAs at September 30, 2026\n' + balance),
+    ]);
+    expect(result).toEqual(['balance_sheet/unknown:2', 'balance_sheet/consolidated:3']);
+  });
+
+  it('never continues a scanned cash flow onto the statement of changes in equity behind a logo', () => {
+    const cashPage = 'QUARRY CEMENT LIMITED\nSTATEMENT OF CASH FLOWS (UNAUDITED)\nDec 2026 Dec 2025\nCash generated from operations 1,200 1,100';
+    const equity = 'QUARRY CEMENT LIMITED\nav ‘0 STATEMENT OF CHANGES IN EQUITY (UNAUDITED)\n1,200 1,100 2,300\n1,300 1,400 2,700\n1,500 1,600 3,100\nBalance at the end of the period 4,000 4,100 8,100';
+    expect(selected([page(1, cashPage, 'scanned'), page(2, equity, 'scanned')])).toEqual(['cash_flow/unknown:1']);
+  });
+});
+
+describe('whole-page OCR of a scanned filing', () => {
+  const found = (...types: Array<'income_statement' | 'balance_sheet' | 'cash_flow'>) => ({
+    pages: [],
+    statements: types.map((statementType, index) => ({ statementType, basis: 'unknown' as const, pages: [index + 1] })),
+    notes: [{ topic: 'fixed_assets' as const, basis: 'unknown' as const, pages: [9], number: '5' }],
+    selectedPages: [],
+  });
+
+  it('runs when the title strips missed the cash flow', () => {
+    expect(needsWholePages(found('income_statement', 'balance_sheet'))).toBe(true);
+    expect(needsWholePages(found('income_statement', 'balance_sheet', 'cash_flow'))).toBe(false);
   });
 });
 

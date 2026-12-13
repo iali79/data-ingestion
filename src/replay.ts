@@ -1,10 +1,12 @@
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { diagnoseFiling, type FilingDiagnosis } from './diagnosis.js';
+import { diagnosisReport } from './diagnosis-report.js';
 import { buildPeriods, droppedItemKeys, type PeriodFigures, type ReportedValue } from './financials/derive.js';
 import { runCommand } from './extraction.js';
 import type { DocumentAnalysis, PageAnalysis } from './pipeline/analyse.js';
-import type { Classification } from './pipeline/classify.js';
+import { classifyPages, type Classification } from './pipeline/classify.js';
 import { buildStatements, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
 import type { Correction } from './pipeline/constraint-types.js';
 import { rereadCells } from './pipeline/reread.js';
@@ -18,7 +20,9 @@ import { countFigures, scorePeriods, type AnswerKey, type Score } from './score.
 /**
  * Offline replay of stage 6 onward over saved evaluation artifacts: no Docling, no OCR, no network.
  *
- *   node dist/replay.js [--rebuild] <corpusDir> [outJson] [answerKey.json ...]
+ *   node dist/replay.js [--rebuild [--reclassify]] <corpusDir> [outJson] [answerKey.json ...]
+ *
+ * The diagnosis table is included in outJson when provided, or written to diagnosis.md in corpusDir.
  *
  * `corpusDir` holds downloaded "Evaluate" workflow artifacts: `run-<id>/evaluation-<n>/<SYMBOL-ID>/`
  * with the stage outputs a run wrote (statements.json, tables.json, classification.json,
@@ -39,6 +43,9 @@ import { countFigures, scorePeriods, type AnswerKey, type Score } from './score.
  * (see `replayAnalysis`), with the filing period from the payload. Stages 1-4 are still as the run
  * left them. An admin unit hint (rule H3) is not in the corpus and is not applied. A filing whose
  * payload has no period, or whose grids or classification are missing, is skipped.
+ *
+ * `--reclassify` (with `--rebuild`) chooses the pages again with today's classifier where source.pdf
+ * was saved (see `reclassified`), and records the run's and today's statement pages per filing.
  *
  * Notes are replayed from the saved page grids (tables.json) and classification. Their only use of
  * page text, the par value line, reads native pages; that text is `pdftotext -layout` of
@@ -94,6 +101,7 @@ export interface CrossColumnFailure {
 }
 
 export interface FilingMetrics extends FilingMeta {
+  diagnosis: FilingDiagnosis;
   run: string;
   dir: string;
   tables: number;
@@ -128,6 +136,7 @@ export interface FilingMetrics extends FilingMeta {
   /** What the run itself recorded, to see how far the current code has moved from it. */
   recorded: { values: number | null; drops: number | null; reported: number | null };
   failures: CrossColumnFailure[];
+  selection?: Replayed['selection'];
   dropList: Drop[];
   /** Cells the repair stage corrected, and relations it could not settle. */
   corrections: Correction[];
@@ -304,9 +313,9 @@ export async function readAnswerKeys(files: string[]): Promise<AnswerKey> {
  * Stage 1's view of the pages the note readers use: page kinds from analysis.json, and for native
  * pages their `pdftotext -layout` text from source.pdf (analysis.json keeps only 200 characters).
  */
-async function replayAnalysis(dir: string): Promise<DocumentAnalysis> {
+async function replayAnalysis(dir: string): Promise<DocumentAnalysis | null> {
   const saved = await readJson<{ pageCount: number; ms: number; pages: Array<Omit<PageAnalysis, 'text' | 'overlay'> & { head?: string }> }>(path.join(dir, 'analysis.json'));
-  if (!saved) return { pageCount: 0, ms: 0, pages: [] };
+  if (!saved) return null;
   let texts: string[] = [];
   try {
     texts = (await runCommand('pdftotext', ['-layout', path.join(dir, 'source.pdf'), '-'])).stdout.split('\f');
@@ -321,7 +330,23 @@ async function replayAnalysis(dir: string): Promise<DocumentAnalysis> {
   return { pageCount: saved.pageCount, ms: saved.ms, pages };
 }
 
+/**
+ * Stage 2 again, on what stage 1 left offline: native pages' `pdftotext -layout` text from
+ * source.pdf, and for scanned pages the first 200 characters of their OCR text (analysis.json's
+ * `head`, usually the title and the first rows). No OCR is run, so neither the whole-page OCR pass
+ * nor the second look at unreadable pages (readUnreadablePages) is replayed. A statement on a page
+ * the run did not send to table extraction has no grid and replays as `no_grid`, so page choices are
+ * compared as `selection` (saved and now) in the output, not by figures.
+ */
+async function reclassified(dir: string, analysis: DocumentAnalysis | null): Promise<Classification | null> {
+  if (!analysis || !(await stat(path.join(dir, 'source.pdf')).catch(() => null))) return null;
+  const saved = await readJson<{ pages: Array<{ head?: string }> }>(path.join(dir, 'analysis.json'));
+  const pages = analysis.pages.map((page, index) => (page.kind === 'scanned' ? { ...page, text: saved?.pages[index]?.head ?? '' } : page));
+  return classifyPages({ ...analysis, pages });
+}
+
 export interface Replayed {
+  diagnosis: FilingDiagnosis;
   values: ReportedValue[];
   notes: ReportedValue[];
   summaries: StatementSummary[];
@@ -330,19 +355,28 @@ export interface Replayed {
   tables: StatementTable[];
   corrections: Correction[];
   unresolved: Array<{ constraint: string; reason: string }>;
+  /** With `reclassify`: the statement pages the run chose and those chosen now ("balance_sheet/unknown:7 ..."). */
+  selection?: { saved: string; now: string };
 }
 
 export interface ReplayOptions {
   /** Build the statement tables again from the saved grids (stage 5), instead of reading statements.json. */
   rebuild?: boolean;
+  /**
+   * Choose the pages again with today's classifier (stage 2) instead of reading classification.json;
+   * needs `rebuild`. Only for a filing whose source.pdf was saved; see `reclassified`.
+   */
+  reclassify?: boolean;
   /** The filing's period ("2025", "2026-03-31"), from its payload; needed to rebuild. */
   periodEnded?: string | null;
 }
 
 /** Stage 6 onward for one saved filing, as extractFilingFinancials runs it (stage 5 onward with `rebuild`). */
 export async function replayFiling(dir: string, options: ReplayOptions = {}): Promise<Replayed | null> {
-  const analysis = await replayAnalysis(dir);
-  const classification = await readJson<Classification>(path.join(dir, 'classification.json'));
+  const savedAnalysis = await replayAnalysis(dir);
+  const analysis = savedAnalysis ?? { pageCount: 0, ms: 0, pages: [] };
+  const saved = await readJson<Classification>(path.join(dir, 'classification.json'));
+  const classification = options.reclassify ? ((await reclassified(dir, savedAnalysis)) ?? saved) : saved;
   const grids = await readJson<TableExtraction>(path.join(dir, 'tables.json'));
   const pages = grids?.pages ?? [];
   let tables: StatementTable[];
@@ -365,7 +399,19 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
   const { values, summaries, corrections, unresolved } = verified;
   const notes = classification ? readNotes(classification.notes, pages, analysis, verified.tables, values, drops) : [];
   const periods = buildPeriods([...values, ...notes], () => null, droppedItemKeys(drops));
-  return { values, notes, summaries, drops, periods, tables: verified.tables, corrections, unresolved };
+  const diagnosis = diagnoseFiling({
+    periods,
+    analysis: savedAnalysis,
+    classification: classification ?? { pages: [], statements: tables },
+    statements: summaries,
+    drops,
+  });
+  const selection = options.reclassify ? { saved: statementPages(saved), now: statementPages(classification) } : undefined;
+  return { values, notes, summaries, drops, periods, tables: verified.tables, corrections, unresolved, diagnosis, ...(selection ? { selection } : {}) };
+}
+
+function statementPages(classification: Classification | null): string {
+  return (classification?.statements ?? []).map((item) => `${item.statementType}/${item.basis}:${item.pages.join('+')}`).sort().join(' ');
 }
 
 /**
@@ -395,9 +441,9 @@ async function filingMeta(filing: FilingDir): Promise<FilingMeta> {
   };
 }
 
-export async function measureFiling(filing: FilingDir, answers: AnswerKey, options: { rebuild?: boolean } = {}): Promise<FilingMetrics | null> {
+export async function measureFiling(filing: FilingDir, answers: AnswerKey, options: { rebuild?: boolean; reclassify?: boolean } = {}): Promise<FilingMetrics | null> {
   const meta = await filingMeta(filing);
-  const replayed = await replayFiling(filing.dir, { rebuild: options.rebuild, periodEnded: meta.periodEnded });
+  const replayed = await replayFiling(filing.dir, { rebuild: options.rebuild, reclassify: options.reclassify, periodEnded: meta.periodEnded });
   if (!replayed) return null;
   const { values, notes, summaries, drops, periods, tables } = replayed;
   const ocrPages = new Set(tables.flatMap((table) => table.rows.filter((row) => row.ocr).map((row) => row.page)));
@@ -439,6 +485,7 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
   const checked = values.filter((value) => value.checks?.length).length;
   return {
     ...meta,
+    diagnosis: replayed.diagnosis,
     run: filing.run,
     dir: filing.dir,
     tables: tables.length,
@@ -466,6 +513,7 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
       reported: recordedPayload?.periods ? countFigures(recordedPayload.periods).reported : null,
     },
     failures,
+    ...(replayed.selection ? { selection: replayed.selection } : {}),
     dropList: drops,
     corrections: replayed.corrections,
     unresolved: replayed.unresolved,
@@ -522,9 +570,10 @@ function signed(value: number): string {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const rebuild = args.includes('--rebuild');
-  const [corpusDir, outJson, ...keys] = args.filter((arg) => arg !== '--rebuild');
-  if (!corpusDir) {
-    console.error('usage: node dist/replay.js [--rebuild] <corpusDir> [outJson] [answerKey.json ...]');
+  const reclassify = args.includes('--reclassify');
+  const [corpusDir, outJson, ...keys] = args.filter((arg) => arg !== '--rebuild' && arg !== '--reclassify');
+  if (!corpusDir || (reclassify && !rebuild)) {
+    console.error('usage: node dist/replay.js [--rebuild [--reclassify]] <corpusDir> [outJson] [answerKey.json ...]');
     process.exit(2);
   }
   const answers = await readAnswerKeys(keys.length ? keys : [path.join(ROOT, 'samples', 'hpl-answers.json')]);
@@ -535,14 +584,16 @@ async function main(): Promise<void> {
   await Promise.all(
     Array.from({ length: Math.min(8, filings.length) }, async () => {
       for (let index = next++; index < filings.length; index = next++) {
-        measured[index] = await measureFiling(filings[index]!, answers, { rebuild });
+        measured[index] = await measureFiling(filings[index]!, answers, { rebuild, reclassify });
         if (!measured[index]) console.error(`skipped ${filings[index]!.id}: ${rebuild ? 'grids, classification or period missing' : 'statements.json unreadable'}`);
       }
     }),
   );
   const metrics = measured.filter((item): item is FilingMetrics => item !== null);
-  console.log(report(metrics));
-  if (outJson) await writeFile(outJson, JSON.stringify({ corpus: path.resolve(corpusDir), rebuild, filings: metrics }, null, 1));
+  const diagnosis = diagnosisReport(filings.map(({ id }, index) => ({ id, diagnosis: measured[index]?.diagnosis ?? null })));
+  console.log(`${report(metrics)}\n\n${diagnosis.markdown}`);
+  if (outJson) await writeFile(outJson, JSON.stringify({ corpus: path.resolve(corpusDir), rebuild, reclassify, filings: metrics, diagnosisCounts: diagnosis.counts }, null, 1));
+  else await writeFile(path.join(corpusDir, 'diagnosis.md'), diagnosis.markdown);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

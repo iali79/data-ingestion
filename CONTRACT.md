@@ -63,6 +63,11 @@ The full shape, with every field, is in [FINANCIALS.md](FINANCIALS.md): the enve
 `log`. The item keys of each period's `income`, `balance`, `cashFlow` and `ratios` are the closed
 lists in [financial-items.json](financial-items.json); a key outside them is a `400`.
 
+`log.diagnosis` gives one code for each of `income`, `balance` and `cash_flow` under `statements`.
+`delivered` means at least one reported figure in any period. Otherwise the code identifies the
+first stage that no candidate table for the statement passed. `codes` lists distinct failure codes
+in statement order. The full vocabulary is in [FINANCIALS.md](FINANCIALS.md).
+
 Each item is `null`, or one of:
 
 - `{ "value", "source": "reported", "page", "text", "checks" }` — read from the filing;
@@ -198,6 +203,9 @@ allowed hosts (`www.ogra.org.pk`, `www.pcga.org`, `www.sbp.org.pk`, `dps.psx.com
 - `checks` lists every arithmetic identity the parser ran (a printed total against its parts). **`rows` is empty whenever a check
   failed**: a document that does not add up is delivered as nothing, with the failed checks named. The API treats an empty result
   with a failed check as a rejection and keeps the reason; it does not retry a download that cannot change.
+  - `psx-off-market` checks exact share counts against each printed group subtotal and each section's `Total Turnover`.
+    For the older `T o t a l / Weighted Avg. Rate` subtotal, `group-rate:` also checks the shares-weighted rate within
+    0.0015 rupees of the printed rate to allow for the three-decimal precision of the report.
   - One exception, `ogra-prices` only: a failed check may carry `"advisory": true`. It means the crude build-up (benchmark to
     ex-refinery price) does not add up in OGRA's own table; the build-up rows are left out and the pump-price chain is delivered.
     OGRA's 12-19 August 2026 diesel tables are the example.
@@ -237,6 +245,7 @@ host_not_allowed`.
 |---|---|
 | `periods` | 40 |
 | `log.drops` | 200 |
+| `log.diagnosis` | 80 characters per code, up to 12 entries in `codes` |
 | `pages` | 150 (pages cited by a line are kept first) |
 | `pages[].text` | 20,000 characters |
 | `label` | 160 characters |

@@ -38,10 +38,12 @@ export const HEADING_LINES = 14;
 export const TITLES: Array<[StatementType, RegExp]> = [
   [
     'income_statement',
-    /^(statement\s+of\s+profit\s+(?:or|and)\s+loss|profit\s+(?:or|and)\s+loss\s+account|income\s+statement|statement\s+of\s+income)\b/iu,
+    // "&" for "and" ("PROFIT & LOSS ACCOUNT"); "profit or loss statement" is the same title reordered.
+    /^(statement\s+of\s+profit\s+(?:or|and|&)\s+loss|profit\s+(?:or|and|&)\s+loss\s+(?:account|statement)|income\s+statement|statement\s+of\s+income)\b/iu,
   ],
-  ['balance_sheet', /^(statement\s+of\s+financial\s+position|balance\s+sheet)\b/iu],
-  ['cash_flow', /^(statement\s+of\s+cash\s+flows?|cash\s+flow\s+statement)\b/iu],
+  // Two title words run together ("FINANCIALPOSITION", "Cashflows") are still the title.
+  ['balance_sheet', /^(statement\s+of\s+financial\s*position|balance\s*sheet)\b/iu],
+  ['cash_flow', /^(statement\s+of\s+cash\s*flows?|cash\s*flows?\s+statement)\b/iu],
 ];
 
 /** Words that may precede a title: "Unconsolidated Condensed Interim Statement of ...". */
@@ -53,10 +55,11 @@ export const TITLE_PREFIX = /^(?:(?:un-?consolidated|consolidated|separate|stand
  * a sub-heading ("Horizontal Analysis / Statement of Financial Position").
  */
 export const SUMMARY_PAGE =
-  /\bfinancial\s+highlights\b|\byears?\s+at\s+a\s+glance\b|\b(?:six|6|ten|10)[\s-]years?'?\b|\bhorizontal\s+analysis\b|\bvertical\s+analysis\b|\bkey\s+(?:financial\s+)?(?:data|indicators)\b|\bdupont\b|\bvalue\s+added\b/iu;
+  /\bfinancial\s+(?:highlights|summary)\b|\byears?\s+at\s+a\s+glance\b|\b(?:six|6|ten|10)[\s-]years?'?\b|\bhorizontal\s+analysis\b|\bvertical\s+analysis\b|\bkey\s+(?:financial\s+)?(?:data|indicators)\b|\bdupont\b|\bvalue\s+added\b/iu;
 
 /** Titles that are not read but still mark a column edge when printed beside one that is. */
-export const OTHER_TITLE = /^(statement\s+of\s+(?:other\s+)?comprehensive\s+income|statement\s+of\s+changes\s+in\s+equity|notes\s+to\s+the)\b/iu;
+// "statement of changes" alone: the title wraps before "in equity", and still marks a column edge.
+export const OTHER_TITLE = /^(statement\s+of\s+(?:other\s+)?comprehensive\s+income|statement\s+of\s+changes(?:\s+in\s+equity)?|notes\s+to\s+the)\b/iu;
 
 /** Annual reports print two statements side by side; their headings share a line, split by a wide gap. */
 const COLUMN_GAP = /\s{3,}/u;
@@ -129,7 +132,8 @@ export function titleOffsets(text: string): Array<{ type: StatementType; start: 
     const found: Array<{ type: StatementType; start: number }> = [];
     const cell = /\S+(?:\s\S+)*/gu;
     for (let match = cell.exec(line); match; match = cell.exec(line)) {
-      const text = match[0].replace(/\s+/gu, ' ');
+      // Matched on the text with ligatures expanded ("Proﬁt"); `start` stays a layout column.
+      const text = match[0].replace(/\s+/gu, ' ').normalize('NFKC');
       for (const part of text.split(COLUMN_GAP)) {
         const prefix = TITLE_PREFIX.exec(part)?.[0] ?? '';
         const rest = part.slice(prefix.length);

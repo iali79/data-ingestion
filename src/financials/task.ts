@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EXTRACTOR_VERSION, LIMITS, type ClaimedTask } from '../contract.js';
+import { diagnoseFiling, type FilingDiagnosis } from '../diagnosis.js';
 import { DocumentExtractionError, type ExtractionErrorCode } from '../errors.js';
 import { downloadDocument } from '../extraction.js';
 import { extractFilingFinancials, type FilingResult } from '../pipeline/filing.js';
@@ -15,6 +16,7 @@ import { FINANCIALS_SCHEMA_VERSION, financialsPayload, type FinancialsPayload } 
  * "runtime"`), so no price is looked up here.
  */
 export interface FinancialsLog {
+  diagnosis: FilingDiagnosis;
   timings: Record<string, number>;
   pagesKept: Array<{ page: number; class: string; basis: string; topic?: string }>;
   statements: Array<{
@@ -64,6 +66,9 @@ export async function processFinancialsTask(task: StatementTask): Promise<Financ
   const workDir = await mkdtemp(path.join(tmpdir(), 'filing-'));
   try {
     const { buffer } = await downloadDocument(task.sourceUrl);
+    // The portal serves some filings as an empty 200 response for days and later fixes them, so an empty
+    // body is a failed download to retry, not a document type that will never be readable.
+    if (buffer.length === 0) throw new DocumentExtractionError('download_failed', 'the portal returned an empty file');
     if (buffer.subarray(0, 4).toString('ascii') !== '%PDF') throw new DocumentExtractionError('unsupported_type', 'the filing is not a PDF');
     const pdf = path.join(workDir, 'source.pdf');
     await mkdir(workDir, { recursive: true });
@@ -89,6 +94,7 @@ export async function processFinancialsTask(task: StatementTask): Promise<Financ
 /** What each stage did, for the admin panel's history. Labels and reasons only, never page text. */
 export function financialsLog(result: FilingResult): FinancialsLog {
   return {
+    diagnosis: diagnoseFiling(result),
     timings: result.timings,
     pagesKept: result.classification.pages
       .filter((page) => page.selected)
