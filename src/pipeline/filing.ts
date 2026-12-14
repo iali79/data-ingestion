@@ -17,7 +17,7 @@ import { cellKey, cellValue, residual, type CellRef, type Correction, type Readi
 import { applyCorrections, repairCells, type RepairResult } from './repair.js';
 import { rereadCells } from './reread.js';
 import type { ProofTable } from './equity.js';
-import { proveFiling, type Unproven } from './proof.js';
+import { proveFiling, type ProofResult, type Unproven } from './proof.js';
 
 /**
  * One filing through every stage:
@@ -124,14 +124,17 @@ export async function extractFilingFinancials(
     if (taskPeriod.flag) for (const table of statementTables) table.problems.push(taskPeriod.flag);
     applyUnitHint(statementTables, hints);
     const verified = await verifyStatements(statementTables, drops, (suspect, cells) => rereadCells(pdf, analysis, suspect, cells, path.join(workDir, 'reread')));
-    return { drops, verified };
+    // The gate runs here, before the fallback below looks at what was delivered: a statement it
+    // withholds delivered nothing, and its alternate page deserves a reading.
+    const proved = proveStatements(chosen, pages, columnsFiling, analysis, verified, hints?.unitScale);
+    return { drops, verified, proved };
   };
   let current = await time('verify', () => read(classification, tables.pages));
 
   // P10: a statement that delivered nothing is read again from the next page that passed the same checks
   // (at most MAX_ALTERNATES per statement), and the new reading is kept only if its arithmetic closes and
   // nothing delivered before is lost.
-  for (const statement of classification.statements.filter((item) => !item.hinted && deliveredFigures(current.verified.values, item) === 0)) {
+  for (const statement of classification.statements.filter((item) => !item.hinted && deliveredFigures(current.proved.values, item) === 0)) {
     for (const [index, alternate] of (classification.alternates ?? []).filter((item) => item.statementType === statement.statementType && item.basis === statement.basis).entries()) {
       const altDir = path.join(workDir, `alternate-${statement.statementType}-${statement.basis}-${index + 1}`);
       await mkdir(altDir, { recursive: true });
@@ -139,7 +142,7 @@ export async function extractFilingFinancials(
       const pages = [...tables.pages.filter((page) => !alternate.pages.includes(page.pageNumber)), ...extra.pages].sort((a, b) => a.pageNumber - b.pageNumber);
       const swapped = swapStatement(classification, statement, alternate);
       const trial = await read(swapped, pages);
-      if (!improves(current.verified.values, trial.verified.values, statement)) continue;
+      if (!improves(current.proved.values, trial.proved.values, statement)) continue;
       current = trial;
       classification = swapped;
       tables = { ...tables, pages };
@@ -149,12 +152,10 @@ export async function extractFilingFinancials(
   await writeJson(workDir, 'tables.json', tables);
   await writeJson(workDir, 'classification.json', classification);
 
-  const { drops, verified } = current;
+  const { drops, verified, proved } = current;
   const statementTables = verified.tables;
   const { summaries, corrections, unresolved } = verified;
   // BA1-BA5: only statements whose basis and arithmetic are proven are published.
-  const proofTables = readProofTables(classification, tables.pages, columnsFiling, analysis, statementTables, hints?.unitScale);
-  const proved = proveFiling(statementTables, verified.values, proofTables);
   const values = proved.values;
   // Notes last: they are delivered only when they reconcile with the checked statements.
   values.push(...readNotes(classification.notes, tables.pages, analysis, statementTables, values, drops));
@@ -168,6 +169,22 @@ export async function extractFilingFinancials(
   const evidencePages = [...new Set(values.map((value) => value.page).filter((page): page is number => page !== null))].sort((a, b) => a - b);
   const evidence = evidencePages.map((pageNumber) => pageEvidence(pageNumber, analysis, statementTables));
   return { periods, evidence, analysis, classification, statements: summaries, drops, corrections, unresolved, plausibility, flags: taskPeriod.flag ? [taskPeriod.flag] : [], unproven: proved.unproven, timings };
+}
+
+/**
+ * The publication gate (proof.ts) over a reading of the filing: the comprehensive income and equity
+ * statements are read as proof tables first. Production and the offline replay both call this, so
+ * what the replay publishes is what a run publishes.
+ */
+export function proveStatements(
+  classification: Classification | null,
+  pages: PageTables[],
+  filing: { periodEnded: string | null; annual?: boolean; fiscalYearEnd?: string | null },
+  analysis: DocumentAnalysis | null,
+  verified: Pick<Verified, 'tables' | 'values'>,
+  unitHint?: number,
+): ProofResult {
+  return proveFiling(verified.tables, verified.values, classification ? readProofTables(classification, pages, filing, analysis, verified.tables, unitHint) : []);
 }
 
 /**

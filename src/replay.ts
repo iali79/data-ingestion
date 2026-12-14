@@ -7,8 +7,8 @@ import { buildPeriods, droppedItemKeys, type PeriodFigures, type ReportedValue }
 import { runCommand } from './extraction.js';
 import type { DocumentAnalysis, PageAnalysis } from './pipeline/analyse.js';
 import { classifyPages, type Classification } from './pipeline/classify.js';
-import { proveFiling, type Unproven } from './pipeline/proof.js';
-import { buildStatements, readProofTables, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
+import type { Unproven } from './pipeline/proof.js';
+import { buildStatements, proveStatements, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
 import type { Correction } from './pipeline/constraint-types.js';
 import { rereadCells } from './pipeline/reread.js';
 import { normalizeLabel } from './pipeline/labels.js';
@@ -400,7 +400,7 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
   };
   const verified = await verifyStatements(tables, drops, reread);
   const { summaries, corrections, unresolved } = verified;
-  const proved = proveFiling(verified.tables, verified.values, classification ? readProofTables(classification, pages, { periodEnded: options.periodEnded ?? null }, analysis, verified.tables) : []);
+  const proved = proveStatements(classification, pages, { periodEnded: options.periodEnded ?? null }, analysis, verified);
   const values = proved.values;
   const notes = classification ? readNotes(classification.notes, pages, analysis, verified.tables, values, drops) : [];
   const periods = buildPeriods([...values, ...notes], () => null, droppedItemKeys(drops));
