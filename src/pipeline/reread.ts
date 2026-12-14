@@ -2,6 +2,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { runCommand } from '../extraction.js';
 import type { DocumentAnalysis } from './analyse.js';
+import { renderUpright, type Rotation } from './orientation.js';
 import { cellKey, type CellRef, type Reading } from './constraint-types.js';
 import { parseFigure, type StatementRow, type StatementTable } from './normalize.js';
 
@@ -91,7 +92,7 @@ export async function rereadCells(
   if (pages.length > 0) await mkdir(workDir, { recursive: true });
   for (const page of pages.sort((a, b) => a - b)) {
     if (toolsMissing) break;
-    const result = await ocrPage(pdf, page, workDir);
+    const result = await ocrPage(pdf, page, workDir, analysis.pages[page - 1]?.rotation ?? 0);
     if (result === 'missing') toolsMissing = true;
     else ocrTexts.set(page, result);
   }
@@ -128,12 +129,13 @@ interface OcrText {
  * One scanned page at 300 dpi, read twice. 'missing' when pdftoppm or tesseract is not installed
  * (no later page can be read either); null when this page failed (timeout, bad render).
  */
-async function ocrPage(pdf: string, page: number, workDir: string): Promise<OcrText | null | 'missing'> {
+async function ocrPage(pdf: string, page: number, workDir: string, rotation: Rotation): Promise<OcrText | null | 'missing'> {
   const prefix = path.join(workDir, `reread-p${page}`);
   const image = `${prefix}.png`;
   const env = { OMP_THREAD_LIMIT: '1' };
   try {
-    await runCommand('pdftoppm', ['-f', String(page), '-l', String(page), '-r', String(OCR_DPI), '-gray', '-singlefile', '-png', pdf, prefix]);
+    if (rotation) await renderUpright(pdf, page, OCR_DPI, rotation, prefix);
+    else await runCommand('pdftoppm', ['-f', String(page), '-l', String(page), '-r', String(OCR_DPI), '-gray', '-singlefile', '-png', pdf, prefix]);
     // Sequential, not parallel: one thread per tesseract process, as in stage 1, and the filing's
     // other work may be running beside this.
     const layout = await runCommand('tesseract', [image, 'stdout', '-l', 'eng', '--psm', '6'], OCR_TIMEOUT_MS, env);

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { runCommand } from '../extraction.js';
 import type { DocumentAnalysis } from './analyse.js';
+import { renderUpright } from './orientation.js';
 
 /**
  * Stage 3 -- cut the selected pages out of the filing, in the form Stage 4 needs:
@@ -40,7 +41,10 @@ export async function subsetPages(pdf: string, analysis: DocumentAnalysis, pageN
   const images: PageSubset['images'] = [];
   for (const pageNumber of scannedPages) {
     const prefix = path.join(dir, `scan-${pageNumber}`);
-    await runCommand('pdftoppm', ['-f', String(pageNumber), '-l', String(pageNumber), '-r', String(SCAN_DPI), '-gray', '-singlefile', '-png', pdf, prefix]);
+    const rotation = analysis.pages[pageNumber - 1]?.rotation;
+    // A page scanned sideways is read upright (rule P7).
+    if (rotation) await renderUpright(pdf, pageNumber, SCAN_DPI, rotation, prefix);
+    else await runCommand('pdftoppm', ['-f', String(pageNumber), '-l', String(pageNumber), '-r', String(SCAN_DPI), '-gray', '-singlefile', '-png', pdf, prefix]);
     images.push({ file: `${prefix}.png`, pageNumber });
   }
   return { nativePdf, nativePages, images };

@@ -54,6 +54,9 @@ function list<T>(value: readonly T[] | null | undefined): readonly T[] {
   return Array.isArray(value) ? value : [];
 }
 
+/** A page headed by this many statement titles lists them (a contents page). */
+const LISTING_TITLES = 3;
+
 function noPages(input: DiagnosisInput, type: SelectedStatement['statementType']): FailureCode {
   const pages = list(input.analysis?.pages);
   if (input.analysis?.pageCount === 0 || (pages.length > 0 && pages.every((page) => page?.kind === 'blank'))) {
@@ -61,17 +64,26 @@ function noPages(input: DiagnosisInput, type: SelectedStatement['statementType']
   }
 
   const titlePattern = TITLES.find(([statementType]) => statementType === type)?.[1];
-  let scanRejected = false;
+  // The candidate that came closest names the failure (P10's companion for the diagnosis): a page
+  // with the most captions and figure lines, not the first title seen. A page headed by three or more
+  // statement titles is a contents page listing them, never a candidate.
+  let best: { score: number; code: FailureCode } | null = null;
   for (const page of list(input.classification?.pages)) {
-    for (const reason of list(page?.reasons)) {
-      if (typeof reason !== 'string') continue;
-      const title = /^title "(.*?)",/u.exec(reason)?.[1];
-      if (!title || !titlePattern?.test(title.replace(TITLE_PREFIX, ''))) continue;
-      if (reason.endsWith(': title without a statement table')) return 'no_pages:title_without_table';
-      if (reason.endsWith(': title strip shows no figures, year header or statement caption')) scanRejected = true;
+    const reasons = list(page?.reasons).filter((reason): reason is string => typeof reason === 'string');
+    if (reasons.filter((reason) => reason.startsWith('title "')).length >= LISTING_TITLES) continue;
+    for (const reason of reasons) {
+      const found = /^title "(.*?)", (\d+) anchor caption\(s\), (\d+) figure line\(s\)/u.exec(reason);
+      if (!found || !titlePattern?.test(found[1]!.replace(TITLE_PREFIX, ''))) continue;
+      const code: FailureCode | null = reason.endsWith(': title without a statement table')
+        ? 'no_pages:title_without_table'
+        : reason.endsWith(': title strip shows no figures, year header or statement caption')
+          ? 'no_pages:scan_strip_rejected'
+          : null;
+      const score = Number(found[2]) * 1000 + Number(found[3]);
+      if (code && (!best || score > best.score)) best = { score, code };
     }
   }
-  return scanRejected ? 'no_pages:scan_strip_rejected' : 'no_pages:not_found';
+  return best?.code ?? 'no_pages:not_found';
 }
 
 function noColumns(tables: readonly Summary[]): FailureCode {

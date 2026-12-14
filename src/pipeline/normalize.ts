@@ -46,7 +46,7 @@ export interface StatementTable {
   statementType: StatementType;
   basis: ConsolidationBasis;
   pages: number[];
-  method: 'docling-pdf' | 'docling-ocr' | 'pdf-words' | 'mixed';
+  method: 'docling-pdf' | 'docling-ocr' | 'pdf-words' | 'ocr-words' | 'mixed';
   title: string;
   /** Rupees per printed unit; null when the statement prints no unit (see `inheritUnits`). */
   unitScale: number;
@@ -75,8 +75,39 @@ const HYPHEN_MONTH_DATE = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([
 const GLUED_YEAR = /\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d{1,2})\s*,((?:19|20)\d{2})(?![\d,])/giu;
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+/**
+ * What the columns are dated against: the task's period (null when it was impossible, see
+ * period.ts), whether the filing is annual when that cannot be read from the period, and the
+ * financial year-end's month-day ("-06-30") from the balance sheet or the task's hint.
+ */
+export interface FilingPeriod {
+  periodEnded: string | null;
+  yearEndMonthDay?: string | null;
+  annual?: boolean;
+}
+
+/**
+ * A header whose only date is a month and a two-digit number ("September-25"): the number is the year.
+ * Left alone when the text prints any four-digit year, a day range ("January 01 to March 31") or more
+ * than one such month, where the number may be a day.
+ */
+function monthShortYear(text: string): string {
+  if (/(?<![\d,.])(?:19|20)\d{2}(?![\d,.])/u.test(text) || /\bto\b/iu.test(text)) return text;
+  if ([...text.matchAll(MONTH_SHORT_YEAR)].length !== 1) return text;
+  return text.replace(MONTH_SHORT_YEAR, (_whole, month: string, rest: string, year: string) => `${month}${rest} 20${year}`);
+}
+
+/** "2 0 2 6": a year letter-spaced by the print, every digit alone between single spaces. */
+const SPACED_YEAR = /(?<![\d,.])([12]) ([09]) (\d) (\d)(?![\d,.])/gu;
+/**
+ * "September-25", "Jun 25" with nothing after: a month and a two-digit number is a year only when the
+ * number cannot be a period's last day (28 to 31 are; "Sep-30" stays a day). Banks print interim columns this way.
+ */
+const MONTH_SHORT_YEAR = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([a-z]*)\.?[-\s/]((?:0\d|1\d|2[0-7]))(?![\d,:])/giu;
+
 export function expandShortDates(text: string): string {
-  return text
+  const expanded = text
+    .replace(SPACED_YEAR, (whole, a: string, b: string, c: string, d: string) => (`${a}${b}` === '20' || `${a}${b}` === '19' ? `${a}${b}${c}${d}` : whole))
     .replace(HYPHEN_MONTH_DATE, (_whole, month: string, rest: string, day: string, year: string) => `${month}${rest} ${day}, ${year}`)
     .replace(GLUED_YEAR, (_whole, monthDay: string, year: string) => `${monthDay}, ${year}`)
     .replace(SHORT_MONTH_DATE, (whole, day: string, month: string, year: string) => {
@@ -89,6 +120,7 @@ export function expandShortDates(text: string): string {
       if (index < 0 || index > 11 || Number(day) < 1 || Number(day) > 31) return whole;
       return `${MONTH_NAMES[index]} ${Number(day)}, ${year}`;
     });
+  return monthShortYear(expanded);
 }
 
 /**
@@ -108,6 +140,8 @@ const DAY_RANGE = new RegExp(
 /** A month and year with no day: "September 2024", "Sep, 2024", "Dec 2023". */
 const MONTH_YEAR = new RegExp(`\\b${MONTH_NAME}\\s*,?\\s*(?:19|20)\\d{2}(?![\\d,])`, 'iu');
 const MONTH_BEFORE_YEAR = new RegExp(`\\b${MONTH_NAME}(?=\\s*,?\\s*(?:19|20)\\d{2}(?![\\d,]))`, 'iu');
+/** "Period ended": the year to date, with no length of its own (C12). */
+const PERIOD_ENDED = /\bperiod\s+ended\b/iu;
 const PERIOD_PHRASE = /\b(three|3)[-\s]months?\b|\bquarter\b|\b(six|6)[-\s]months?\b|\bhalf[-\s]?year|\b(nine|9)[-\s]months?\b|\b(twelve|12)[-\s]months?\b|\byear\s+ended\b/iu;
 const NOTE_REF = /^\d{1,2}(?:\.\d{1,2}){0,2}(?:\s*[&,]\s*\d{1,2}(?:\.\d{1,2}){0,2})*$/u;
 const FIGURE = /^\(?-?\d{1,3}(?:,\d{3})*(?:\.\d+)?\)?$|^\(?-?\d+(?:\.\d+)?\)?$/u;
@@ -127,7 +161,7 @@ const FUSED_HEADING =
 export function buildStatementTable(
   statement: SelectedStatement,
   pages: PageTables[],
-  filing: { periodEnded: string; yearEndMonthDay?: string | null },
+  filing: FilingPeriod,
   layoutText: (page: number) => string | null = () => null,
 ): StatementTable {
   const kind = KIND[statement.statementType];
@@ -237,7 +271,7 @@ export function buildStatementTable(
         values,
         note: note && NOTE_REF.test(note.replace(/\s+/gu, ' ')) ? note : null,
         headings: pending,
-        ocr: page.method === 'docling-ocr',
+        ocr: page.method === 'docling-ocr' || page.method === 'ocr-words',
       });
       pending = [];
     }
@@ -659,7 +693,7 @@ export function describeColumns(
   headers: string[],
   title: string,
   kind: Statement,
-  filing: { periodEnded: string; yearEndMonthDay?: string | null },
+  filing: FilingPeriod,
 ): StatementColumn[] {
   headers = headers.map(expandShortDates);
   title = expandShortDates(title);
@@ -679,7 +713,7 @@ export function describeColumns(
     const years = [...header.matchAll(/(?<![\d,.])((?:19|20)\d{2})(?![\d,.])/gu)].map((match) => match[1]!);
     const year = years.at(-1) ?? null;
     // C8: an annual filing's column that prints only its year ends at the financial year-end.
-    const annualFiling = /^\d{4}$/u.test(filing.periodEnded);
+    const annualFiling = filing.annual ?? /^\d{4}$/u.test(filing.periodEnded ?? '');
     // The note column's word glued onto a date ("NoteSeptember 30") is not part of the period.
     const dating = header.replace(/\b(?:Note|NOTE|note)s?(?=[A-Z]|\s|$)/gu, ' ');
     const range = monthRange(dating);
@@ -704,7 +738,10 @@ export function describeColumns(
         ? 0
         : phrases.size === 1
           ? Number.isNaN([...phrases][0]) ? null : [...phrases][0]!
-          : phrases.size > 1 || phrased
+          : // C12: "Period ended" prints no length, and means the year to date: the months since the year-end.
+            phrases.size === 0 && PERIOD_ENDED.test(dating)
+            ? sinceYearEnd
+            : phrases.size > 1 || phrased
             ? null
             : titleMonths ?? fromTitleOrYearEnd(titleLength, sinceYearEnd);
     if (!year || !date) return { index, header, periodEnd: null, months, kept: false, reason: 'column period not printed' };
@@ -793,11 +830,12 @@ function monthDay(text: string): string | null {
   return `-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function columnProblem(periodEnd: string, months: number | null, kind: Statement, filingPeriod: string): string | null {
+function columnProblem(periodEnd: string, months: number | null, kind: Statement, filingPeriod: string | null): string | null {
   const date = Date.parse(`${periodEnd}T00:00:00Z`);
   if (Number.isNaN(date) || new Date(date).toISOString().slice(0, 10) !== periodEnd) return 'not a date';
   if (kind !== 'balance' && (months === null || ![3, 6, 9, 12].includes(months))) return 'no period length';
-  const reference = /^\d{4}$/u.test(filingPeriod) ? Date.parse(`${filingPeriod}-06-30T00:00:00Z`) : Date.parse(`${filingPeriod}T00:00:00Z`);
+  // No window when the task's period was set aside as impossible (period.ts): the printed dates alone date the columns.
+  const reference = filingPeriod === null ? Number.NaN : /^\d{4}$/u.test(filingPeriod) ? Date.parse(`${filingPeriod}-06-30T00:00:00Z`) : Date.parse(`${filingPeriod}T00:00:00Z`);
   if (!Number.isNaN(reference) && Math.abs(date - reference) > PERIOD_WINDOW_DAYS * 86_400_000) return 'too far from the filing period';
   return null;
 }

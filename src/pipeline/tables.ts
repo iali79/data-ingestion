@@ -4,7 +4,7 @@ import path from 'node:path';
 import { runCommand } from '../extraction.js';
 import { columnLayout, parseFigure, toGrid } from './normalize.js';
 import type { PageSubset } from './subset.js';
-import { parseBboxPages, printedFigures, wordsGrid, type WordsPage } from './words-grid.js';
+import { parseBboxPages, printedFigures, readSides, uprightWords, wordsGrid, type WordsPage } from './words-grid.js';
 
 /**
  * Stage 4 -- table extraction. Runs the Docling sidecar (`python -m docstage tables`) over the page
@@ -45,7 +45,7 @@ export interface PageText {
 export interface PageTables {
   pageNumber: number;
   /** `pdf-words`: a native page read from its text layer's word boxes, Docling's grid being unusable (T2). */
-  method: 'docling-pdf' | 'docling-ocr' | 'pdf-words';
+  method: 'docling-pdf' | 'docling-ocr' | 'pdf-words' | 'ocr-words';
   width: number;
   height: number;
   texts: PageText[];
@@ -73,7 +73,7 @@ interface SidecarOutput {
 
 const SIDECAR_TIMEOUT_MS = 30 * 60_000;
 
-export async function extractTables(subset: PageSubset, dir: string): Promise<TableExtraction> {
+export async function extractTables(subset: PageSubset, dir: string, statementPages?: ReadonlySet<number>): Promise<TableExtraction> {
   if (!subset.nativePdf && subset.images.length === 0) return { pages: [], seconds: {} };
   const models = process.env.DOCLING_MODELS;
   if (!models) throw new Error('DOCLING_MODELS is not set');
@@ -86,7 +86,8 @@ export async function extractTables(subset: PageSubset, dir: string): Promise<Ta
     PYTHONPATH: process.env.DOCSTAGE_PATH ?? path.resolve('python'),
     HF_HUB_OFFLINE: '1',
   });
-  const extraction = fromSidecar(JSON.parse(await readFile(out, 'utf8')) as SidecarOutput, subset);
+  const sidecar = fromSidecar(JSON.parse(await readFile(out, 'utf8')) as SidecarOutput, subset);
+  const extraction = await readUnusableScans(sidecar, subset, statementPages);
   if (!subset.nativePdf) return extraction;
   const words = new Map<number, WordsPage>();
   try {
@@ -100,6 +101,58 @@ export async function extractTables(subset: PageSubset, dir: string): Promise<Ta
     return extraction;
   }
   return readUnusablePages(extraction, words);
+}
+
+const OCR_WORDS_TIMEOUT_MS = 120_000;
+/** The resolution subset.ts renders scanned pages at; the word boxes' pixels are points at this many per inch. */
+const SCAN_DPI = 300;
+
+/**
+ * Rule T3: a scanned page whose table the table model did not find (no ruling lines: it reads each
+ * row as a list item and drops the figures) is read from the OCR's own word boxes, as T2 reads a text
+ * layer's: rows by baseline, value columns by the aligned right edges of the figures. Taken only
+ * when it gives a statement table, and the figures still pass every check (V6). Pages the table
+ * model read well, and pages that are not a statement's (notes), are never touched.
+ */
+export async function readUnusableScans(extraction: TableExtraction, subset: PageSubset, statementPages?: ReadonlySet<number>): Promise<TableExtraction> {
+  const pages: PageTables[] = [];
+  for (const page of extraction.pages) {
+    const image = page.method === 'docling-ocr' && (!statementPages || statementPages.has(page.pageNumber)) && !page.tables.some(statementTable) ? subset.images.find((item) => item.pageNumber === page.pageNumber) : undefined;
+    const words = image ? await ocrWords(image.file) : null;
+    const grid = words ? wordsGrid(words) : null;
+    pages.push(grid?.tables.some(statementTable) && words ? { ...page, method: 'ocr-words', width: words.width, height: words.height, texts: grid.texts, tables: grid.tables } : page);
+  }
+  return { ...extraction, pages };
+}
+
+/** One scanned page's word boxes from Tesseract, in points; null when it cannot be read. */
+async function ocrWords(image: string): Promise<WordsPage | null> {
+  try {
+    const [{ stdout }, png] = await Promise.all([
+      runCommand(process.env.TESSERACT ?? 'tesseract', [image, 'stdout', '-l', 'eng', '--psm', '6', 'tsv'], OCR_WORDS_TIMEOUT_MS, { OMP_THREAD_LIMIT: '1' }),
+      readFile(image),
+    ]);
+    // The PNG header holds the pixel size at bytes 16 to 24.
+    const size = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+    return parseTsvWords(stdout, size, SCAN_DPI);
+  } catch {
+    return null;
+  }
+}
+
+/** Tesseract's TSV (one row per word: level 5, pixel box, confidence, text) as a page of word boxes in points. */
+export function parseTsvWords(tsv: string, size: { width: number; height: number }, dpi: number): WordsPage {
+  const scale = 72 / dpi;
+  const words: WordsPage['words'] = [];
+  for (const line of tsv.split('\n')) {
+    const cells = line.split('\t');
+    if (cells.length < 12 || cells[0] !== '5') continue;
+    const [left, top, width, height] = [cells[6], cells[7], cells[8], cells[9]].map(Number) as [number, number, number, number];
+    const text = cells.slice(11).join('\t').trim();
+    if (!text || Number(cells[10]) < 0 || ![left, top, width, height].every(Number.isFinite)) continue;
+    words.push({ text, xMin: left * scale, yMin: top * scale, xMax: (left + width) * scale, yMax: (top + height) * scale });
+  }
+  return { width: size.width * scale, height: size.height * scale, words };
 }
 
 /** Docling's text for a font it cannot decode: one "MT<character code>" per glyph. */
@@ -149,9 +202,13 @@ export function readUnusablePages(extraction: TableExtraction, words: Map<number
     if (!found || Math.abs(found.width - page.width) > 1 || Math.abs(found.height - page.height) > 1) return page;
     const why = doclingUnusable(page, found);
     if (!why) return page;
-    const grid = wordsGrid(found);
+    // A landscape statement on a portrait page has its text turned: read upright (T4).
+    const upright = uprightWords(found);
+    let grid = wordsGrid(upright);
+    // Two statements side by side, which the whole page's grid refuses: each side read on its own (T4).
+    if (grid.tables.length === 0) grid = readSides(upright, statementTable) ?? grid;
     if (grid.tables.length === 0 || (why === 'no-statement-table' && !grid.tables.some(statementTable))) return page;
-    return { ...page, method: 'pdf-words' as const, texts: grid.texts, tables: grid.tables };
+    return { ...page, method: 'pdf-words' as const, width: upright.width, height: upright.height, texts: grid.texts, tables: grid.tables };
   });
   return { ...extraction, pages };
 }

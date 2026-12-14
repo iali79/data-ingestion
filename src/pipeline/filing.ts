@@ -2,12 +2,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Statement } from '../financials/definitions.js';
 import { buildPeriods, droppedItemKeys, type PeriodFigures, type PriceLookup, type ReportedValue } from '../financials/derive.js';
-import { analysePdf, ocrWholePages, readUnreadablePages, type DocumentAnalysis } from './analyse.js';
+import { analysePdf, ocrWholePages, readDrawnStatements, readUnreadablePages, type DocumentAnalysis } from './analyse.js';
 import { classifyPages, type Classification, type SelectedStatement } from './classify.js';
 import { applyPageHints, applyUnitHint, readHints } from './hints.js';
 import { matchRows, normalizeLabel } from './labels.js';
 import { buildStatementTable, type StatementTable } from './normalize.js';
 import { readNotes } from './notes.js';
+import { readFiscalYearEnd, readTaskPeriod } from './period.js';
 import { subsetPages } from './subset.js';
 import { extractTables, type PageTables, type TableExtraction } from './tables.js';
 import { applyChecks, confirmTotals, valuesFromMatches, type Drop } from './validate.js';
@@ -37,6 +38,8 @@ export interface FilingResult {
   unresolved: RepairResult['unresolved'];
   /** Plausibility problems (S1-S9) of the delivered periods, for review. */
   plausibility: string[];
+  /** Things the server should correct or know, e.g. an impossible task period (rule C14). Empty when none. */
+  flags: string[];
   timings: Record<string, number>;
 }
 
@@ -59,9 +62,10 @@ const KIND = { income_statement: 'income', balance_sheet: 'balance', cash_flow: 
 
 export async function extractFilingFinancials(
   pdf: string,
-  filing: { periodEnded: string; hints?: unknown },
+  filing: { periodEnded: string; hints?: unknown; reportType?: string; fiscalYearEnd?: unknown },
   price: PriceLookup,
   workDir: string,
+  today: Date = new Date(),
 ): Promise<FilingResult> {
   await mkdir(workDir, { recursive: true });
   const timings: Record<string, number> = {};
@@ -74,6 +78,13 @@ export async function extractFilingFinancials(
     }
   };
 
+  // An impossible task period is set aside, not repaired (rule C14); the year-end hint is optional (C13).
+  const taskPeriod = readTaskPeriod(filing.periodEnded, today);
+  const columnsFiling = {
+    periodEnded: taskPeriod.periodEnded,
+    annual: taskPeriod.periodEnded === null ? filing.reportType === 'annual' : undefined,
+    fiscalYearEnd: readFiscalYearEnd(filing.fiscalYearEnd),
+  };
   const analysis = await time('analyse', () => analysePdf(pdf));
   // A reviewer's hints for this filing, if well-formed for this document (rule H0).
   const hints = readHints(filing.hints, analysis.pageCount);
@@ -81,6 +92,11 @@ export async function extractFilingFinancials(
   // A statement not found: look again at pages whose text layer cannot show one (drawn as outlines,
   // or a garbled layer), reading them as scans. Only then, so a complete filing costs no OCR here.
   if (missingStatement(classification) && (await time('unreadable-pages', () => readUnreadablePages(pdf, analysis)))) {
+    classification = applyPageHints(classifyPages(analysis), hints);
+  }
+  // Still missing: pages whose title is drawn as outlines over a readable table (P8), or whose table is
+  // drawn under a real title (P9).
+  if (missingStatement(classification) && (await time('drawn-statements', () => readDrawnStatements(pdf, analysis, classification)))) {
     classification = applyPageHints(classifyPages(analysis), hints);
   }
   // A scanned filing whose title strips did not show every statement, or whose cited notes sit
@@ -93,16 +109,44 @@ export async function extractFilingFinancials(
   await writeJson(workDir, 'classification.json', classification);
 
   const subset = await time('subset', () => subsetPages(pdf, analysis, classification.selectedPages, workDir));
-  const tables: TableExtraction = await time('tables', () => extractTables(subset, workDir));
-  await writeJson(workDir, 'tables.json', tables);
+  const statementPages = (chosen: Classification) => new Set(chosen.statements.flatMap((statement) => statement.pages));
+  let tables: TableExtraction = await time('tables', () => extractTables(subset, workDir, statementPages(classification)));
 
-  const drops: Drop[] = [];
-  const statementTables = buildStatements(classification.statements, tables.pages, filing, analysis);
-  applyUnitHint(statementTables, hints);
-  const verified = await time('verify', () =>
-    verifyStatements(statementTables, drops, (suspect, cells) => rereadCells(pdf, analysis, suspect, cells, path.join(workDir, 'reread'))),
-  );
-  statementTables.splice(0, statementTables.length, ...verified.tables);
+  // One reading of the filing's statements, from the pages as read: build, apply the admin unit hint,
+  // verify and repair, validate. Run again with another candidate page when a statement delivers nothing.
+  const read = async (chosen: Classification, pages: PageTables[]) => {
+    const drops: Drop[] = [];
+    const statementTables = buildStatements(chosen.statements, pages, columnsFiling, analysis);
+    if (taskPeriod.flag) for (const table of statementTables) table.problems.push(taskPeriod.flag);
+    applyUnitHint(statementTables, hints);
+    const verified = await verifyStatements(statementTables, drops, (suspect, cells) => rereadCells(pdf, analysis, suspect, cells, path.join(workDir, 'reread')));
+    return { drops, verified };
+  };
+  let current = await time('verify', () => read(classification, tables.pages));
+
+  // P10: a statement that delivered nothing is read again from the next page that passed the same checks
+  // (at most MAX_ALTERNATES per statement), and the new reading is kept only if its arithmetic closes and
+  // nothing delivered before is lost.
+  for (const statement of classification.statements.filter((item) => !item.hinted && deliveredFigures(current.verified.values, item) === 0)) {
+    for (const [index, alternate] of (classification.alternates ?? []).filter((item) => item.statementType === statement.statementType && item.basis === statement.basis).entries()) {
+      const altDir = path.join(workDir, `alternate-${statement.statementType}-${statement.basis}-${index + 1}`);
+      await mkdir(altDir, { recursive: true });
+      const extra = await time(`alternate-${statement.statementType}`, async () => extractTables(await subsetPages(pdf, analysis, alternate.pages, altDir), altDir, new Set(alternate.pages)));
+      const pages = [...tables.pages.filter((page) => !alternate.pages.includes(page.pageNumber)), ...extra.pages].sort((a, b) => a.pageNumber - b.pageNumber);
+      const swapped = swapStatement(classification, statement, alternate);
+      const trial = await read(swapped, pages);
+      if (!improves(current.verified.values, trial.verified.values, statement)) continue;
+      current = trial;
+      classification = swapped;
+      tables = { ...tables, pages };
+      break;
+    }
+  }
+  await writeJson(workDir, 'tables.json', tables);
+  await writeJson(workDir, 'classification.json', classification);
+
+  const { drops, verified } = current;
+  const statementTables = verified.tables;
   const { values, summaries, corrections, unresolved } = verified;
   // Notes last: they are delivered only when they reconcile with the checked statements.
   values.push(...readNotes(classification.notes, tables.pages, analysis, statementTables, values, drops));
@@ -115,7 +159,7 @@ export async function extractFilingFinancials(
   const plausibility = periods.flatMap((period) => ratioProblems(period).map((problem) => `${period.periodEnd}/${period.months} ${period.basis}: ${problem}`));
   const evidencePages = [...new Set(values.map((value) => value.page).filter((page): page is number => page !== null))].sort((a, b) => a - b);
   const evidence = evidencePages.map((pageNumber) => pageEvidence(pageNumber, analysis, statementTables));
-  return { periods, evidence, analysis, classification, statements: summaries, drops, corrections, unresolved, plausibility, timings };
+  return { periods, evidence, analysis, classification, statements: summaries, drops, corrections, unresolved, plausibility, flags: taskPeriod.flag ? [taskPeriod.flag] : [], timings };
 }
 
 /**
@@ -132,16 +176,23 @@ export async function extractFilingFinancials(
 export function buildStatements(
   statements: SelectedStatement[],
   pages: PageTables[],
-  filing: { periodEnded: string },
+  filing: { periodEnded: string | null; annual?: boolean; fiscalYearEnd?: string | null },
   analysis: DocumentAnalysis | null,
 ): StatementTable[] {
   const ordered = [...statements].sort((a, b) => Number(b.statementType === 'balance_sheet') - Number(a.statementType === 'balance_sheet'));
-  let yearEndMonthDay: string | null = null;
+  // The task's year-end hint (rule C13) stands in only where the balance sheet cannot give one; a
+  // printed year-end that disagrees with it wins, as it always did, and says so.
+  const hinted = filing.fiscalYearEnd ?? null;
+  let yearEndMonthDay: string | null = ordered.some((statement) => statement.statementType === 'balance_sheet') ? null : hinted;
   const out: StatementTable[] = [];
   for (const statement of ordered) {
-    const table = buildStatementTable(statement, pages, { periodEnded: filing.periodEnded, yearEndMonthDay }, layoutText(analysis));
+    const table = buildStatementTable(statement, pages, { periodEnded: filing.periodEnded, annual: filing.annual, yearEndMonthDay }, layoutText(analysis));
     if (statement.hinted) table.problems.push(`pages ${statement.pages.join('+')} from an admin hint`);
-    if (statement.statementType === 'balance_sheet' && !yearEndMonthDay) yearEndMonthDay = financialYearEnd(table);
+    if (statement.statementType === 'balance_sheet' && !yearEndMonthDay) {
+      const printed = financialYearEnd(table);
+      if (printed && hinted && printed !== hinted) table.problems.push(`the balance sheet prints a year-end of ${printed.slice(1)}, not the task's ${hinted.slice(1)}; the printed one is used`);
+      yearEndMonthDay = printed ?? hinted;
+    }
     out.push(table);
   }
   inheritUnits(out);
@@ -231,6 +282,39 @@ export async function verifyStatements(tables: StatementTable[], drops: Drop[], 
     }
   }
   return { tables, values, summaries, corrections, unresolved };
+}
+
+/** Reported figures of one statement and basis. */
+function deliveredFigures(values: ReportedValue[], statement: Pick<SelectedStatement, 'statementType' | 'basis'>): number {
+  return values.filter((value) => value.statement === KIND[statement.statementType] && value.basis === statement.basis).length;
+}
+
+/**
+ * Rule P10: the alternate page's reading replaces the selected one only when the statement then
+ * delivers figures (each confirmed by the arithmetic, as V6 requires of every figure) and no
+ * statement and basis delivers fewer than before.
+ */
+export function improves(before: ReportedValue[], after: ReportedValue[], statement: Pick<SelectedStatement, 'statementType' | 'basis'>): boolean {
+  if (deliveredFigures(after, statement) === 0) return false;
+  const groups = new Set(before.map((value) => `${value.statement}|${value.basis}`));
+  return [...groups].every((group) => {
+    const [kind, basis] = group.split('|') as [ReportedValue['statement'], string];
+    const count = (values: ReportedValue[]) => values.filter((value) => value.statement === kind && value.basis === basis).length;
+    return count(after) >= count(before);
+  });
+}
+
+/** The classification with `alternate` in place of `statement`; its pages are selected and the choice is recorded in their reasons. */
+function swapStatement(classification: Classification, statement: SelectedStatement, alternate: SelectedStatement): Classification {
+  const pages = classification.pages.map((decision) => {
+    if (alternate.pages.includes(decision.pageNumber)) {
+      return { ...decision, class: alternate.statementType, basis: alternate.basis, selected: true, reasons: [...decision.reasons, `chosen over p.${statement.pages[0]} for the ${alternate.statementType.replace('_', ' ')}: the earlier page delivered no figure (P10)`] };
+    }
+    return statement.pages.includes(decision.pageNumber) ? { ...decision, reasons: [...decision.reasons, 'replaced by an alternate page: this page delivered no figure (P10)'] } : decision;
+  });
+  const statements = classification.statements.map((item) => (item === statement ? alternate : item));
+  const selectedPages = [...new Set([...classification.selectedPages.filter((page) => !statement.pages.includes(page) || alternate.pages.includes(page)), ...alternate.pages])].sort((a, b) => a - b);
+  return { ...classification, pages, statements, selectedPages };
 }
 
 /** The ingest API's limit on a figure's checks (financialsPayloadProblems). */

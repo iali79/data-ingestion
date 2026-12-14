@@ -15,7 +15,7 @@ import type { PayoutCandidate } from './payout.js';
 import type { MarketDataset, MarketDocumentPayload } from './market/index.js';
 
 export const SCHEMA_VERSION = 1;
-export const EXTRACTOR_VERSION = 12;
+export const EXTRACTOR_VERSION = 13;
 
 export const LIMITS = {
   lines: 400,
@@ -37,6 +37,8 @@ export interface StatementTaskContext {
   periodEnded: string;
   /** A reviewer's hints for this filing (unit, statement pages); absent when there are none. Checked by `readHints`. */
   hints?: unknown;
+  /** The company's financial year-end as "MM-DD" ("06-30"), when the platform knows it. Optional: absent, nothing changes (rule C13). */
+  fiscalYearEnd?: string;
 }
 
 export interface NoticeTaskContext {

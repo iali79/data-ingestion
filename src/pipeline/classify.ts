@@ -67,6 +67,12 @@ export interface SelectedNote {
 export interface Classification {
   pages: PageDecision[];
   statements: SelectedStatement[];
+  /**
+   * Further pages that passed every check for a statement already selected (same type and basis),
+   * at most MAX_ALTERNATES each, in page order. They are read only when the selected page delivers
+   * nothing, and kept only if their arithmetic closes (rule P10).
+   */
+  alternates?: SelectedStatement[];
   notes: SelectedNote[];
   /** Every page any later stage reads, ascending. */
   selectedPages: number[];
@@ -123,12 +129,20 @@ const TITLE_WORDS = ['statement', 'financial', 'position', 'comprehensive', 'con
 const SPLIT_WORDS = [...TITLE_WORDS, 'profit', 'income', 'flows', 'flow', 'cash', 'loss', 'sheet'].map((word) => new RegExp(`\\b${[...word].join(' ?')}\\b`, 'giu'));
 
 const INCOME_FROM_COMPREHENSIVE = 3;
+/** Pages kept in reserve per statement and basis (P10). */
+export const MAX_ALTERNATES = 2;
 
 /**
  * An insurer's window takaful operations print their own set of statements after the company's;
  * when the company's own title was not read, the window's would otherwise be taken for it.
  */
 const WINDOW_TAKAFUL = /\bwindow\s+takaful\b/iu;
+
+/** OCR drops a small word of a title: "STATEMENT CASH FLOWS" is "STATEMENT OF CASH FLOWS". Only before a title's own next word, and only on OCRed text. */
+const LOST_OF = /\b(statement)\s+(?=cash\s*flows?\b|financial\s*position\b|profit\s+(?:or|and|&)\s+loss\b)/iu;
+
+/** A line OCR made of noise: up to four characters with no digit and no capitalised or long word. */
+const NOISE_LINE = /^[^\p{N}]{1,4}$/u;
 
 /** Leading one- or two-character marks that are not words, or a lone letter. */
 const STRAY_MARKS = /^(?:(?:[^\p{L}\p{N}\s]{1,2}|\p{L})\s+)+/u;
@@ -160,9 +174,26 @@ const BASIS_BANNER = /^(un-?consolidated|separate|consolidated)\s+(?:condensed\s
 /** A company name before the title on the same line, as OCR reads a letterhead: "ADAM SUGAR MILLS LIMITED STATEMENT OF ...". */
 const COMPANY_SUFFIX = /\b(?:limited|ltd)\b\.?\)?\s*/giu;
 
+/** Anchor captions a page's body must print before its image is read for a title the text layer lacks (P8). */
+const BODY_ANCHORS = 3;
+
+/**
+ * The statement a page's body looks like, with no regard to its title: a table of figure lines
+ * printing at least BODY_ANCHORS of one statement's own captions. Only a reason to read the page's
+ * image for the title the text layer does not carry; it never selects a page.
+ */
+export function bodyLooksLike(text: string): { type: StatementType; anchors: number } | null {
+  if (figureLines(text) < MIN_FIGURE_LINES) return null;
+  const found = (Object.keys(ANCHORS) as StatementType[])
+    .map((type) => ({ type, anchors: ANCHORS[type].filter((anchor) => anchor.test(text)).length }))
+    .sort((a, b) => b.anchors - a.anchors)[0];
+  return found && found.anchors >= BODY_ANCHORS ? found : null;
+}
+
 export function classifyPages(analysis: DocumentAnalysis): Classification {
   const decisions: PageDecision[] = [];
   const statements: SelectedStatement[] = [];
+  const alternates: SelectedStatement[] = [];
   const comprehensive: Array<{ index: number; basis: ConsolidationBasis; text: string }> = [];
   let bannerBasis: ConsolidationBasis = 'unknown';
   let filer: string | null = null;
@@ -197,7 +228,9 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
       continue;
     }
 
-    const titles = titlesIn([...segments, ...joined], page.kind === 'scanned');
+    // A title drawn as outlines is not in the text layer: read from the page image (rule P8).
+    const image = page.imageTitle ? headingCandidates(page.imageTitle.normalize('NFKC')) : null;
+    const titles = titlesIn([...segments, ...joined, ...(image?.segments ?? []), ...(image?.joined ?? [])], page.kind === 'scanned' || image !== null);
     const lineBasis = basisLine(segments, page.kind === 'scanned');
     if (titles.length === 0) titles.push(...titlesIn([undoubled(segments)]));
     // Under a "Notes to the ... financial statements" running head a statement title is a note's
@@ -228,7 +261,7 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
     for (const { type, basis: titleBasis, text: title } of titles) {
       const basis = titleBasis ?? lineBasis ?? bannerBasis;
       const anchors = ANCHORS[type].filter((anchor) => anchor.test(text)).length;
-      const reasons = [`title "${title.slice(0, 80)}"`, `${anchors} anchor caption(s)`, `${figures} figure line(s)`, page.kind];
+      const reasons = [`title "${title.slice(0, 80)}"`, `${anchors} anchor caption(s)`, `${figures} figure line(s)`, page.kind, ...(image ? ['title read from the page image'] : [])];
       // A native statement page is a table of its own captions; a scanned page's title strip holds
       // only the top of the page, so its table is confirmed at extraction instead.
       if (page.kind === 'native' && (figures < MIN_FIGURE_LINES || anchors === 0)) {
@@ -243,6 +276,12 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
       // statements precede the notes, which may repeat a title as a sub-heading).
       if (statements.some((item) => item.statementType === type && item.basis === basis)) {
         decision.reasons.push(`${reasons.join(', ')}: repeat of an earlier ${type.replace('_', ' ')} (${basis})`);
+        if (alternates.filter((item) => item.statementType === type && item.basis === basis).length < MAX_ALTERNATES) {
+          const pages = [page.pageNumber];
+          const next = analysis.pages[index + 1];
+          if (titles.length === 1 && next && continuesOnto(type, page, next)) pages.push(next.pageNumber);
+          alternates.push({ statementType: type, basis, pages, ...(offsets.length > 1 ? { columns: sideBySideColumns(offsets, type) } : {}) });
+        }
         continue;
       }
       // Beside another statement on the same heading line (read or not -- changes in equity, notes).
@@ -277,7 +316,7 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
 
   const notes = findNotes(analysis, statements, decisions);
   const selectedPages = [...new Set([...statements.flatMap((item) => item.pages), ...notes.flatMap((item) => item.pages)])].sort((a, b) => a - b);
-  return { pages: decisions, statements, notes, selectedPages };
+  return { pages: decisions, statements, alternates, notes, selectedPages };
 }
 
 /**
@@ -320,6 +359,10 @@ function headingCandidates(text: string): { segments: string[]; joined: string[]
   for (const [index, line] of lines.entries()) {
     const next = lines[index + 1];
     if (line.length === 1 && next?.length === 1) joined.push(`${line[0]} ${next[0]}`);
+    // A stray mark or a few letters of noise between the two halves of a wrapped title
+    // ("Statement Of Financial" / "eae" / "Position"): skipped, never part of the title.
+    const after = lines[index + 2];
+    if (line.length === 1 && next?.length === 1 && after?.length === 1 && NOISE_LINE.test(next[0]!)) joined.push(`${line[0]} ${after[0]}`);
   }
   return { segments: lines.flat(), joined };
 }
@@ -474,7 +517,7 @@ function titlesIn(segments: string[], ocr = false): Array<{ type: StatementType;
   const titles: Array<{ type: StatementType; basis: ConsolidationBasis | null; text: string }> = [];
   for (const segment of segments) {
     // OCR reads a page border or a smudge before the title as a stray mark ("Z CONDENSED INTERIM ...").
-    const unmarked = [...new Set([segment.replace(STRAY_MARKS, ''), ...(ocr ? [segment.replace(OCR_MARKS, '')] : [])])].filter((item) => item !== segment);
+    const unmarked = [...new Set([segment.replace(STRAY_MARKS, ''), ...(ocr ? [segment.replace(OCR_MARKS, ''), segment.replace(LOST_OF, '$1 of ')] : [])])].filter((item) => item !== segment);
     for (const candidate of [segment, ...unmarked, ...afterCompany(segment)]) {
       const prefix = TITLE_PREFIX.exec(candidate)?.[0] ?? '';
       const rest = candidate.slice(prefix.length);
@@ -527,12 +570,37 @@ function afterCompany(segment: string): string[] {
 export function mended(segment: string): string {
   let text = segment;
   for (const split of SPLIT_WORDS) text = text.replace(split, (found) => found.replace(/ /gu, ''));
-  return text.replace(/\p{L}{6,}/gu, (token) => {
+  text = text.replace(/\p{L}{6,}/gu, (token) => {
     const lower = token.toLowerCase();
     const word = TITLE_WORDS.find((candidate) => candidate !== lower && `${candidate}s` !== lower && oneEditApart(lower, candidate));
     if (!word) return token;
     return token === token.toUpperCase() ? word.toUpperCase() : word;
   });
+  return text.replace(/[\p{L}\d|]{6,}/gu, (token) => {
+    if (!/\p{L}/u.test(token)) return token;
+    const word = confusedTitleWord(token.toLowerCase());
+    if (!word) return token;
+    return token === token.toUpperCase() ? word.toUpperCase() : word;
+  });
+}
+
+/**
+ * OCR's regular confusions: two letters read for one ("ni" for m, "ii" for h, "rn" for m, "vv" for w,
+ * "cl" for d) and digits or bars for letters. Tried one place at a time, and only when the result
+ * is exactly a title word: a damaged title is restored, no other word is ever turned into one.
+ */
+const OCR_CONFUSIONS: Array<[string, string]> = [['ni', 'm'], ['ii', 'h'], ['rn', 'm'], ['vv', 'w'], ['cl', 'd'], ['li', 'h'], ['1', 'l'], ['1', 'i'], ['0', 'o'], ['5', 's'], ['|', 'l'], ['|', 'i'], ['!', 'i']];
+
+export function confusedTitleWord(lower: string): string | null {
+  if (TITLE_WORDS.includes(lower)) return null;
+  for (const [from, to] of OCR_CONFUSIONS) {
+    for (let at = lower.indexOf(from); at >= 0; at = lower.indexOf(from, at + 1)) {
+      const candidate = `${lower.slice(0, at)}${to}${lower.slice(at + from.length)}`;
+      const word = TITLE_WORDS.find((item) => item === candidate || `${item}s` === candidate);
+      if (word) return word;
+    }
+  }
+  return null;
 }
 
 /** One letter inserted, deleted, replaced, or two neighbours swapped. */

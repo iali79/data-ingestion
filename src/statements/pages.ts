@@ -55,7 +55,7 @@ export const TITLE_PREFIX = /^(?:(?:un-?consolidated|consolidated|separate|stand
  * a sub-heading ("Horizontal Analysis / Statement of Financial Position").
  */
 export const SUMMARY_PAGE =
-  /\bfinancial\s+(?:highlights|summary)\b|\byears?\s+at\s+a\s+glance\b|\b(?:six|6|ten|10)[\s-]years?'?\b|\bhorizontal\s+analysis\b|\bvertical\s+analysis\b|\bkey\s+(?:financial\s+)?(?:data|indicators)\b|\bdupont\b|\bvalue\s+added\b/iu;
+  /\bfinancial\s+(?:highlights|summary)\b|\byears?\s+at\s+a\s+glance\b|\b(?:six|6|ten|10)[\s-]years?'?\b|\bhorizontal\s+analysis\b|\bvertical\s+analysis\b|\bkey\s+(?:financial\s+)?(?:data|indicators)\b|\bdupont\b|\bvalue\s+added\b|\bgraphical\s+(?:presentation|representation)\b/iu;
 
 /** Titles that are not read but still mark a column edge when printed beside one that is. */
 // "statement of changes" alone: the title wraps before "in equity", and still marks a column edge.

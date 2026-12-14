@@ -554,3 +554,99 @@ function round(value: number): number {
 export function printedFigures(page: WordsPage): number {
   return page.words.filter((word) => kindOf(word.text) === 'figure' && !YEAR.test(word.text) && (/[,.]/u.test(word.text) || word.text.replace(/\D/gu, '').length >= 3)).length;
 }
+
+/** The vertical gap between two statements printed side by side must be at least this many times the median word height. */
+const SIDE_GAP_HEIGHTS = 2.5;
+/** Each side must print at least this many figures. */
+const SIDE_MIN_FIGURES = 12;
+
+/**
+ * Rule T4: a page that sets two statements side by side (equity and liabilities | assets, whose
+ * captions and figures `wordsGrid` refuses to join on one line) is cut at the widest empty vertical
+ * band near its middle and each side read on its own. The band must run the whole height of the
+ * text, but for a few words (a signature line or a footer) that cross it. The two tables come back assets first, as a balance
+ * sheet reads top to bottom (R6); a page whose halves are not an assets side and an equity and
+ * liabilities side, or where either half is not a table with two value columns, is not split.
+ * Returns the tables and the title block lines, or null.
+ */
+export function readSides(page: WordsPage, isStatementTable: (table: PageTable) => boolean): WordsGrid | null {
+  if (page.words.length === 0) return null;
+  const height = median(page.words.map((word) => word.yMax - word.yMin));
+  if (!(height > 0)) return null;
+  const left = Math.min(...page.words.map((word) => word.xMin));
+  const right = Math.max(...page.words.map((word) => word.xMax));
+  // The band must be empty down the page, but a line of signatures or a footer may run across it:
+  // a few crossing words are allowed, assigned to the side holding most of them.
+  const allowed = Math.max(2, Math.floor(page.words.length * 0.02));
+  const runs: Array<{ from: number; to: number }> = [];
+  let run: { from: number; to: number } | null = null;
+  const end = left + (right - left) * 0.7;
+  for (let x = left + (right - left) * 0.3; x <= end; x += 1) {
+    const crossing = page.words.filter((word) => word.xMin < x && word.xMax > x).length;
+    if (crossing > allowed) run = null;
+    else if (run) run.to = x;
+    else runs.push((run = { from: x, to: x }));
+  }
+  // Widest band first; the first whose two sides are an assets side and an equity and liabilities side wins.
+  const wide = runs.filter((item) => item.to - item.from >= height * SIDE_GAP_HEIGHTS).sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 4);
+  for (const band of wide) {
+    const middle = (band.from + band.to) / 2;
+    const halves = [page.words.filter((word) => (word.xMin + word.xMax) / 2 < middle), page.words.filter((word) => (word.xMin + word.xMax) / 2 >= middle)];
+    if (halves.some((words) => printedFigures({ ...page, words }) < SIDE_MIN_FIGURES)) continue;
+    const grids = halves.map((words) => wordsGrid({ ...page, words }));
+    if (grids.some((grid) => !grid.tables.some(isStatementTable))) continue;
+    const found = assetsFirst(grids as [WordsGrid, WordsGrid]);
+    if (found) return { tables: found.flatMap((grid) => grid.tables.filter(isStatementTable)), texts: grids.flatMap((grid) => grid.texts) };
+  }
+  return null;
+}
+
+/** The two sides' grids, the assets side first; null unless one is the assets and the other the equity and liabilities. */
+function assetsFirst([first, second]: [WordsGrid, WordsGrid]): [WordsGrid, WordsGrid] | null {
+  // The heading ("ASSETS") may be a cell of the table or a line above it.
+  const text = (grid: WordsGrid) => [...grid.tables.flatMap((table) => table.cells.map((cell) => cell.text)), ...grid.texts.map((item) => item.text)].join(' ').toLowerCase();
+  const asset = (grid: WordsGrid) => /\bassets\b/u.test(text(grid)) && !/\bliabilit/u.test(text(grid));
+  const equity = (grid: WordsGrid) => /\bliabilit/u.test(text(grid)) && !/\btotal\s+assets\b|\bnon[-\s]?current\s+assets\b|\bcurrent\s+assets\b/u.test(text(grid));
+  return asset(first) && equity(second) ? [first, second] : asset(second) && equity(first) ? [second, first] : null;
+}
+
+/** A word box this much taller than wide (for a word of three letters or more) belongs to text turned a quarter. */
+const TURNED_RATIO = 1.5;
+/** Share of the page's longer words that must be turned for the page to be read as turned. */
+const TURNED_SHARE = 0.6;
+
+/**
+ * A landscape statement printed on a portrait page has its text turned a quarter: every line is a
+ * column of the box coordinates, and no baseline can be found. The page's words are turned upright:
+ * text reading bottom to top (the usual landscape print) is turned a quarter clockwise, text reading
+ * top to bottom a quarter counter-clockwise. The direction is read from the order the words come in
+ * (a line's words advance along the text). A page whose text is not mostly turned, or whose
+ * direction cannot be told, is returned as it is.
+ */
+export function uprightWords(page: WordsPage): WordsPage {
+  const long = page.words.filter((word) => word.text.length >= 3);
+  const turned = long.filter((word) => word.yMax - word.yMin > TURNED_RATIO * (word.xMax - word.xMin));
+  if (long.length === 0 || turned.length / long.length < TURNED_SHARE) return page;
+  // Words printed the usual way (a running footer, a page number) have no place among the turned
+  // lines: they would be read as the first words of the captions beside them. They and every word
+  // on their baselines are set aside.
+  const wide = long.filter((word) => word.xMax - word.xMin > word.yMax - word.yMin);
+  const flat = wide.filter((word) => wide.filter((other) => Math.abs(other.yMin - word.yMin) < 0.5 && Math.abs(other.yMax - word.yMax) < 0.5).length >= 4);
+  const kept = page.words.filter((word) => !flat.some((other) => word.yMin < other.yMax && word.yMax > other.yMin));
+  let up = 0;
+  let down = 0;
+  for (let index = 1; index < kept.length; index++) {
+    const [previous, word] = [kept[index - 1]!, kept[index]!];
+    // Consecutive words of one line share their column of x.
+    if (Math.abs(word.xMin - previous.xMin) > 1) continue;
+    if (word.yMin < previous.yMin) up++;
+    else if (word.yMin > previous.yMin) down++;
+  }
+  if (up === down) return page;
+  const words: Word[] = kept.map((word) =>
+    up > down
+      ? { text: word.text, xMin: page.height - word.yMax, xMax: page.height - word.yMin, yMin: word.xMin, yMax: word.xMax }
+      : { text: word.text, xMin: word.yMin, xMax: word.yMax, yMin: page.width - word.xMax, yMax: page.width - word.xMin },
+  );
+  return { width: page.height, height: page.width, words };
+}
