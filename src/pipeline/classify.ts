@@ -275,7 +275,7 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
       titles.length = 0;
     }
     const other = otherTitle([...segments, ...joined]);
-    const lineBasis = basisLine(headingCandidates(titleBlock(text)).segments, page.kind === 'scanned', titles.length > 0 || other !== null, image !== null);
+    const lineBasis = basisLine(headingCandidates(titleBlock(text)).lines, page.kind === 'scanned', titles.length > 0 || other !== null, image !== null);
     if (titles.length === 0) {
       if (other) {
         decision.class = other.type;
@@ -399,7 +399,7 @@ function continuesOnto(type: StatementType, page: PageAnalysis, next: PageAnalys
  * single-column lines read as one, for a title wrapped over two lines ("Condensed Interim
  * Unconsolidated Profit and Loss" / "Account"); tried after the lines themselves.
  */
-function headingCandidates(text: string): { segments: string[]; joined: string[] } {
+function headingCandidates(text: string): { segments: string[]; joined: string[]; lines: string[][] } {
   const lines = text
     .split('\n')
     .filter((line) => line.trim().length > 0)
@@ -414,7 +414,7 @@ function headingCandidates(text: string): { segments: string[]; joined: string[]
     const after = lines[index + 2];
     if (line.length === 1 && next?.length === 1 && after?.length === 1 && NOISE_LINE.test(next[0]!)) joined.push(`${line[0]} ${after[0]}`);
   }
-  return { segments: lines.flat(), joined };
+  return { segments: lines.flat(), joined, lines };
 }
 
 /**
@@ -423,20 +423,26 @@ function headingCandidates(text: string): { segments: string[]; joined: string[]
  * earlier page. `lead` is the title block only (never a table row), and the page must carry a
  * statement title: a bare basis word on a page with none is a column header or a label.
  * "Group", "company only", "separate" and "standalone" double as the column headers of segment and
- * related-party notes, which sit below the title; they count only above it.
+ * related-party notes, so they count only above the title and only as the whole of their line.
  */
-function basisLine(lead: string[], ocr: boolean, hasTitle: boolean, titleFromImage: boolean): ConsolidationBasis | null {
+function basisLine(lines: string[][], ocr: boolean, hasTitle: boolean, titleFromImage: boolean): ConsolidationBasis | null {
   if (!hasTitle) return null;
+  const segments = lines.flat();
   // A title wrapped over two lines starts at the first; a basis line above a title is not that title's first half.
   const prefixOnly = (segment: string) => TITLE_PREFIX.exec(`${segment} `)?.[0].length === segment.length + 1;
-  const titleAt = titleFromImage ? lead.length : lead.findIndex((segment, index) => titlesIn([segment, ...(prefixOnly(segment) ? [] : [`${segment} ${lead[index + 1] ?? ''}`])], ocr).length > 0 || otherTitle([segment]) !== null);
-  for (const [index, segment] of lead.entries()) {
-    const line = `${(ocr ? segment.replace(OCR_MARKS, '') : segment).trim()} `;
-    const prefix = TITLE_PREFIX.exec(line)?.[0] ?? '';
-    const word = BASIS_WORD.exec(prefix)?.[1];
-    if (!word || prefix.length !== line.length) continue;
-    if (COLUMN_HEADER_WORD.test(word) && (titleAt < 0 || index >= titleAt)) continue;
-    return basisFrom(word);
+  const titleAt = titleFromImage ? segments.length : segments.findIndex((segment, index) => titlesIn([segment, ...(prefixOnly(segment) ? [] : [`${segment} ${segments[index + 1] ?? ''}`])], ocr).length > 0 || otherTitle([segment]) !== null);
+  let at = 0;
+  for (const line of lines) {
+    for (const segment of line) {
+      const text = `${(ocr ? segment.replace(OCR_MARKS, '') : segment).trim()} `;
+      const prefix = TITLE_PREFIX.exec(text)?.[0] ?? '';
+      const word = BASIS_WORD.exec(prefix)?.[1];
+      const index = at++;
+      if (!word || prefix.length !== text.length) continue;
+      // The column header of a segment table is one cell among others on its line.
+      if (COLUMN_HEADER_WORD.test(word) && (titleAt < 0 || index >= titleAt || line.length > 1)) continue;
+      return basisFrom(word);
+    }
   }
   return null;
 }
