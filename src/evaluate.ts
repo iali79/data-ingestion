@@ -148,6 +148,7 @@ function detail(sample: Sample, id: string, result: FilingResult, score: Score |
     for (const problem of statement.problems) lines.push(`  - problem: ${problem}`);
   }
   for (const drop of result.drops) lines.push(`- dropped ${drop.item}: ${drop.reason}`);
+  for (const item of result.unproven) lines.push(`- NOT PUBLISHED ${item.statement} ${item.basis}: ${item.reason}`);
   for (const period of result.periods) {
     lines.push('', `#### ${period.periodEnd} ${period.periodType} (${period.basis})${period.price ? ` price ${period.price.close} on ${period.price.date}` : ''}`, '', '| Section | Item | Value | Source |', '|---|---|---|---|');
     for (const [name, section] of [['income', period.income], ['balance', period.balance], ['cash flow', period.cashFlow], ['ratios', period.ratios]] as const) {

@@ -268,6 +268,19 @@ describe('proof statements (BA4)', () => {
     expect(equityRollForward(mislabelled.table).holds).toBe(true);
     expect(prove(tables, [mislabelled]).reasons.join()).toMatch(/income\|unconsolidated: BA3: the unconsolidated equity changes statement ties to the consolidated income statement/u);
   });
+
+  it('ignores a proof statement that fails its own arithmetic, whatever it ties to', () => {
+    const group = [TITLE('consolidated'), FOOTER('consolidated')];
+    const own = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
+    const consolidatedIncome = table('income_statement', 'consolidated', [row('i1', 'Revenue - net', ['3,000', '2,500']), row('i2', 'Cost of sales', ['(1,800)', '(1,500)']), row('i3', 'Gross profit', ['1,200', '1,000']), row('i4', 'Profit before taxation', ['800', '700']), row('i5', 'Taxation', ['(200)', '(180)']), row('i6', 'Profit after taxation', ['600', '520'])], group);
+    const tables = [table('balance_sheet', 'unconsolidated', balanceRows(), own), table('income_statement', 'unconsolidated', incomeRows(), own), consolidatedIncome];
+    const brokenEquity: ProofTable = { type: 'equity_changes', basis: 'unconsolidated', signals: own, table: equity('999', '600') };
+    expect(equityRollForward(brokenEquity.table).holds).toBe(false);
+    expect(prove(tables, [brokenEquity]).unproven).toEqual([]);
+    const oci = (total: string) => table('income_statement', 'unconsolidated', [row('o1', 'Profit for the year', ['600', '520']), row('o2', 'Surplus on revaluation', ['30', '20']), row('o3', 'Total comprehensive income for the year', [total, '540'])], own);
+    expect(prove(tables, [{ type: 'comprehensive_income', basis: 'unconsolidated', signals: own, table: oci('700') }]).unproven).toEqual([]);
+    expect(prove(tables, [{ type: 'comprehensive_income', basis: 'unconsolidated', signals: own, table: oci('630') }]).reasons.join()).toMatch(/income\|unconsolidated: BA3: .*comprehensive income statement ties to the consolidated income statement/u);
+  });
 });
 
 describe('sub-entities and the filer (P11)', () => {

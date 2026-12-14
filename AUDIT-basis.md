@@ -81,6 +81,27 @@ Gaps:
 
 ## 4. What this branch does
 
-Steps 2 to 4 close G1 to G7, G9 to G19 as code (`basis.ts`, `proof.ts`, `classify.ts`). G5: "group" is
-not a basis word printed by PSX filers in a statement heading and is left unread on purpose (see the
-note in `basis.ts`); "company only" is likewise not read. G8 is deliberate.
+| Gap | Closed by |
+|---|---|
+| G1, G2, G3, G4, G6 | `basis.ts` signals (title, heading line, closing sentence, banner, non-controlling interest); `proof.ts` BA1, BA2, BA3 |
+| G5 | "group" reads as consolidated and "company only" as unconsolidated (`BASIS_WORD`) |
+| G7, G18, G19 | BA2 (complete sets, identical sets), BA3 (cash flow tied to the other basis's balance sheet) |
+| G9, G10, G11 | P11: modal filer, sub-entity regex (operator's / participants' fund, sub-fund, segment, associate, joint venture, window takaful) |
+| G12, G16, G17 | comprehensive income and equity pages are read as proof only: OC1, EQ1, profit and closing-equity ties (BA4) |
+| G13, G14 | BA5: a balance sheet period needs B1 or B5, a cash flow period needs F4, F5 or X4 |
+| G15 | opening cash tied to the balance sheet at the start of the period (BA3) |
+| G8 | unchanged: a reviewer hint decides the basis |
+
+Still not proven (stated, not hidden):
+- A set labelled the same way on every signal but swapped as a whole (both bases' titles, closing
+  sentences and banners all wrong together) can only be caught when a tie lands on the other basis's
+  figures. With no equity or cash-flow evidence it stands.
+- Equity and comprehensive income figures are not published at all (the contract has no items); they
+  prove the others and nothing more.
+- Scanned pages carry the closing sentence only when read in full (`ocrWholePages`); on a title-strip
+  read the footer signal is absent and the label needs a second independent signal or a tie.
+- A consolidated statement of a company whose subsidiaries are wholly owned prints no non-controlling
+  interest, so the structural signal says nothing there.
+- Income statement: no new closing identity; V6 plus I1 to I5 and A1 stand (a statement whose profit
+  chain cannot be evaluated is still published when A1 confirms its totals).
+- The per-column judgement of BA5 publishes a period that closes beside one that does not.
