@@ -131,13 +131,32 @@ describe('basis proof across a filing (BA1-BA3)', () => {
     expect(prove(tables).reasons.join()).toMatch(/BA1: .*structure: consolidated/u);
   });
 
-  it('publishes a banner-only label when the cash flow ties to the balance sheet of that basis, not otherwise', () => {
-    const banner = [BANNER('consolidated')];
-    const tied = prove(set('consolidated', banner));
-    expect(tied.unproven).toEqual([]);
-    const lone = prove([table('balance_sheet', 'consolidated', balanceRows(), banner)]);
-    expect(lone.reasons.join()).toMatch(/balance\|consolidated: BA3: the basis rests only on a banner/u);
+  it('does not publish statements that rest on one banner and only tie to each other (a stale banner)', () => {
+    // The cash flow closes on this balance sheet's cash and its profit is the income statement's,
+    // yet all three could as well be unconsolidated pages under the previous section's banner.
+    const stale = prove(set('consolidated', [BANNER('consolidated')]));
+    expect(stale.values).toEqual([]);
+    expect(stale.reasons.join('\n')).toMatch(/balance\|consolidated: BA3: the basis rests only on a banner/u);
+    expect(stale.reasons.join('\n')).toMatch(/cash_flow\|consolidated: BA3: the basis rests only on a banner/u);
+    const lone = prove([table('balance_sheet', 'consolidated', balanceRows(), [BANNER('consolidated')])]);
     expect(lone.values).toEqual([]);
+  });
+
+  it('publishes a banner-only statement that ties to a partner proven by its own title', () => {
+    const banner = [BANNER('consolidated')];
+    const proven = [TITLE('consolidated'), FOOTER('consolidated')];
+    const tables = [table('balance_sheet', 'consolidated', balanceRows(), banner), table('income_statement', 'consolidated', incomeRows(), banner), table('cash_flow', 'consolidated', cashRows(), proven)];
+    const result = prove(tables);
+    expect(result.unproven).toEqual([]);
+    expect([...result.kept].sort()).toEqual(['balance|consolidated', 'cash_flow|consolidated', 'income|consolidated']);
+  });
+
+  it('credits through a chain: a banner-only statement tied to one that a proven statement vouched for', () => {
+    // Income statement banner-only; its tie is to the cash flow, which is banner-only too and ties to the titled balance sheet.
+    const banner = [BANNER('consolidated')];
+    const proven = [TITLE('consolidated'), FOOTER('consolidated')];
+    const tables = [table('balance_sheet', 'consolidated', balanceRows(), proven), table('income_statement', 'consolidated', incomeRows(), banner), table('cash_flow', 'consolidated', cashRows(), banner)];
+    expect([...prove(tables).kept].sort()).toEqual(['balance|consolidated', 'cash_flow|consolidated', 'income|consolidated']);
   });
 
   it('does not publish a statement with no basis beside statements that have one', () => {
@@ -255,6 +274,9 @@ describe('proof statements (BA4)', () => {
     const alone = [table('balance_sheet', 'unconsolidated', balanceRows(), banner), table('income_statement', 'unconsolidated', incomeRows(), banner)];
     expect(prove(alone).values).toEqual([]);
     expect(prove(alone, [good]).unproven).toEqual([]);
+    // The same equity statement resting on a banner itself vouches for nothing.
+    const bannerOnly: ProofTable = { ...good, signals: banner };
+    expect(prove(alone, [bannerOnly]).values).toEqual([]);
   });
 
   it('withholds the unconsolidated income statement when the equity statement carries the other basis profit', () => {

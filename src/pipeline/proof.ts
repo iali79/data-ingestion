@@ -14,9 +14,9 @@ import type { StatementTable } from './normalize.js';
  *        sentence, a non-controlling interest), and the signals agree (basis.ts).
  *   BA2  filing-wide: an unlabelled statement beside labelled ones, a basis with an incomplete set
  *        when both bases are printed, or two bases printing identical figures, are not published.
- *   BA3  a label that rests only on a banner is published only when an arithmetic tie to a
- *        statement of the same basis holds; a tie that holds only with the OTHER basis's statement
- *        marks the label as swapped and withholds the pair.
+ *   BA3  a label that rests only on a banner is published only when an arithmetic tie holds to a
+ *        partner whose label another signal proves; a tie that holds only with the OTHER basis's
+ *        statement marks the label as swapped and withholds the pair.
  *   BA4  the profit and closing equity printed by the comprehensive income and equity statements
  *        (read only as proof, equity.ts) tie to the income statement and the balance sheet.
  *   BA5  a balance sheet is published only when assets equal equity and liabilities (B1 or B5), and
@@ -72,11 +72,13 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
   // BA1 / BA2: the label of each statement, and the filing's labels together.
   const labelled = present.some((item) => item.basis !== 'unknown');
   const weak = new Set<string>();
+  const proven = new Set<string>();
   for (const { kind, basis } of present) {
     const verdict = judgeBasis(basis as 'consolidated' | 'unconsolidated' | 'unknown', signalsOf(kind, basis));
     if (verdict.standing === 'conflict') withhold(kind, basis, `BA1: ${verdict.reason}`);
     else if (basis === 'unknown' && labelled) withhold(kind, basis, 'BA2: no basis is printed, and the filing has statements that print one');
     else if (verdict.standing === 'weak') weak.add(`${kind}|${basis}`);
+    else if (verdict.standing === 'proven') proven.add(`${kind}|${basis}`);
   }
 
   const explicit = (['consolidated', 'unconsolidated'] as Basis[]).filter((basis) => present.some((item) => item.basis === basis && !isWithheld(item.kind, basis)));
@@ -100,18 +102,19 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
     }
   }
 
-  // BA3: ties between statements of one basis, and the same ties against the other basis. The
-  // ties constraints.ts already tests (X1, X3, X4: profit and closing cash across statements) count when they hold.
+  // BA3: ties between statements of one label, and the same ties against the other label. A tie
+  // proves a label only through a partner whose own label is already proven by a signal other than
+  // a banner: two statements under one stale banner agree with each other whichever basis they
+  // really are (constraints.ts pairs statements by label), so a tie between two banner-only
+  // statements proves nothing.
   const constraints = buildConstraints(tables, values);
-  const tied = new Set<string>();
-  const credit = (kinds: Statement[], basis: string) => kinds.forEach((kind) => tied.add(`${kind}|${basis}`));
+  const ties: Array<{ members: string[]; external: boolean }> = [];
+  const tie = (kinds: Statement[], basis: string, external = false) => ties.push({ members: kinds.map((kind) => `${kind}|${basis}`), external });
   const swapped = (kinds: Statement[], basis: Basis, reason: string) => kinds.forEach((kind) => withhold(kind, basis, `BA3: ${reason}`));
   for (const constraint of constraints) {
     if (!/^(?:X1|X3|X4)$/u.test(constraint.rule) || holds(tables, constraint) !== true) continue;
-    for (const term of constraint.terms) {
-      const table = tables[term.cell.table];
-      if (table) credit([KIND[table.statementType]], table.basis);
-    }
+    const members = [...new Set(constraint.terms.map((term) => tables[term.cell.table]).filter((table): table is StatementTable => !!table).map((table) => `${KIND[table.statementType]}|${table.basis}`))];
+    ties.push({ members, external: false });
   }
   for (const basis of explicit) {
     const other = OTHER[basis];
@@ -130,7 +133,7 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
       };
       const mine = against(basis);
       const theirs = explicit.includes(other) ? against(other) : null;
-      if (mine === true) credit(['cash_flow', 'balance'], basis);
+      if (mine === true) tie(['cash_flow', 'balance'], basis);
       else if (theirs === true && mine === false) swapped(['cash_flow', 'balance'], basis, `the ${basis} cash flow's ${closing ? 'closing' : 'opening'} cash matches the ${other} balance sheet and not its own`);
     }
   }
@@ -157,15 +160,23 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
       if (setOf(check.kind, basis).length === 0 || isWithheld(check.kind, basis)) continue;
       const mine = ties(check.kind, basis, check.keys, check.amount, unit, check.at);
       const theirs = ties(check.kind, OTHER[basis], check.keys, check.amount, unit, check.at);
-      if (mine) credit([check.kind], basis);
+      if (mine) tie([check.kind], basis, independentSignals(proof.signals) > 0);
       else if (theirs && independentSignals(proof.signals) >= independentSignals(signalsOf(check.kind, basis))) {
         swapped([check.kind], basis, `the ${basis} ${proof.type.replace('_', ' ')} statement ties to the ${OTHER[basis]} ${check.kind === 'income' ? 'income statement' : 'balance sheet'} and not its own`);
       }
     }
   }
+  const tied = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const { members, external } of ties) {
+      if (!external && !members.some((member) => (proven.has(member) && !withheld.has(member)) || tied.has(member))) continue;
+      for (const member of members) if (!tied.has(member)) grew = tied.add(member).has(member) || grew;
+    }
+  }
   for (const key of weak) {
     const [kind, basis] = key.split('|') as [Statement, string];
-    if (!tied.has(key)) withhold(kind, basis, 'BA3: the basis rests only on a banner printed on an earlier page, and no tie to a statement of that basis holds');
+    if (!tied.has(key)) withhold(kind, basis, 'BA3: the basis rests only on a banner printed on an earlier page, and no tie to a statement whose own basis is proven holds');
   }
 
   // BA5: each period of the statement closes on itself. Judged per period column: the identity is
