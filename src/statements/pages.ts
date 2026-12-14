@@ -190,6 +190,24 @@ export function compactPageText(text: string): string {
     .join('\n');
 }
 
+/** A dotted date ("30.06.2025") ends in digits and decimals like a figure does; it is a period heading, not a table row. */
+const DOTTED_DATE = /\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\s*$/u;
+export function isTableRow(line: string): boolean {
+  return FIGURE_LINE.test(line.trimEnd()) && !DOTTED_DATE.test(line);
+}
+
+/**
+ * The page's title block: its non-blank lines above the first table row. What a heading says about
+ * the page (entity, title, basis, a sub-entity's name) is read here and nowhere lower: a row's
+ * caption ("Loan to an Associated Company", a column header "Group") is part of the table, not of
+ * the heading, even when it falls inside the first HEADING_LINES lines.
+ */
+export function titleBlock(text: string): string {
+  const lines = text.split('\n').filter((line) => line.trim().length > 0).slice(0, HEADING_LINES);
+  const firstRow = lines.findIndex(isTableRow);
+  return (firstRow < 0 ? lines : lines.slice(0, firstRow)).join('\n');
+}
+
 export function figureLines(text: string): number {
   return text.split('\n').filter((line) => FIGURE_LINE.test(line.trimEnd())).length;
 }

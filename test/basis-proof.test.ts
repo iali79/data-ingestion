@@ -330,3 +330,38 @@ describe('sub-entities and the filer (P11)', () => {
     expect(result.selectedPages).toEqual([1, 2]);
   });
 });
+
+describe('what the heading says is read above the first table row (review fixes 1 and 2)', () => {
+  const page = (pageNumber: number, text: string): PageAnalysis => ({ pageNumber, kind: 'native', text, overlay: '', textSource: 'pdftotext', chars: text.length, imageCoverage: 0, width: 612, height: 792 });
+  const analyse = (pages: PageAnalysis[]): DocumentAnalysis => ({ pageCount: pages.length, ms: 0, pages });
+  const rows = (first: string) =>
+    [first, ...Array.from({ length: 6 }, (_, index) => `  Trade debts ${index}      ${index + 1},000    ${index + 2},000`), '  Total assets      9,000    8,000', '  Total equity and liabilities      9,000    8,000', '  Gross profit    1,000    900', '  Profit before taxation    800    700'].join('\n');
+  const closing = 'The annexed notes form an integral part of these unconsolidated financial statements.';
+
+  it('keeps a balance sheet whose first row names an associated company', () => {
+    const text = ['EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Financial Position', 'As at June 30, 2025', '                      Note     2025      2024', 'ASSETS', rows('  Loan to an Associated Company      1,500    1,400'), closing].join('\n');
+    const result = classifyPages(analyse([page(1, text)]));
+    expect(result.statements.map((item) => item.statementType)).toEqual(['balance_sheet']);
+  });
+
+  it('keeps an income statement whose first rows name a joint venture', () => {
+    const text = ['EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Profit or Loss', 'For the year ended June 30, 2025', 'Revenue - net      2,000    1,800', rows('  Share of profit of associates and joint venture      1,070    1,060'), closing].join('\n');
+    expect(classifyPages(analyse([page(1, text)])).statements.map((item) => item.statementType)).toEqual(['income_statement']);
+  });
+
+  it('still takes out a page whose own heading names the sub-entity above the first row', () => {
+    const text = ['EXAMPLE TAKAFUL LIMITED', 'Statement of Financial Position', 'Window Takaful Operations', '                      Note     2025      2024', rows('  Cash and bank balances      500    400'), closing].join('\n');
+    expect(classifyPages(analyse([page(1, text)])).statements).toEqual([]);
+  });
+
+  it('does not read a "Group" column header below the title as the statement\'s basis', () => {
+    const text = ['EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Profit or Loss', 'For the year ended June 30, 2025', '                         Group            Company', '                         2025   2024      2025  2024', rows('  Revenue - net      2,000    1,800'), closing].join('\n');
+    const [statement] = classifyPages(analyse([page(1, text)])).statements;
+    expect(statement).toMatchObject({ basis: 'unconsolidated', signals: [{ source: 'footer', basis: 'unconsolidated' }] });
+  });
+
+  it('still reads a basis word on a heading line of its own above the title', () => {
+    const text = ['EXAMPLE TEXTILE MILLS LIMITED', 'GROUP', 'Statement of Profit or Loss', 'For the year ended June 30, 2025', rows('  Revenue - net      2,000    1,800'), 'Notes form an integral part of these financial statements.'].join('\n');
+    expect(classifyPages(analyse([page(1, text)])).statements[0]).toMatchObject({ basis: 'consolidated', signals: [{ source: 'line', basis: 'consolidated' }] });
+  });
+});

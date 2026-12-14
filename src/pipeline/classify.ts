@@ -11,6 +11,7 @@ import {
   figureLines,
   headingSegments,
   sideBySideColumns,
+  titleBlock,
   titleOffsets,
 } from '../statements/pages.js';
 import type { DocumentAnalysis, PageAnalysis } from './analyse.js';
@@ -164,6 +165,8 @@ const WINDOW_TAKAFUL = /\bwindow\s+takaful\b/iu;
  */
 const SUB_ENTITY = /\bwindow\s+takaful\b|\b(?:operators?['’]?s?|participants?['’]?s?)\s+(?:takaful\s+)?(?:sub[-\s]?)?fund\b|\bsub[-\s]?funds?\b|\bsegment(?:al)?\s+(?:statement|results|report)|\b(?:associate(?:d)?\s+compan(?:y|ies)|joint\s+ventures?)\b/iu;
 const SUB_ENTITY_ACRONYM = /\b(?:OPF|PTF|PIF|PSF)\b/u;
+/** Basis words that also head a column of a segment or related-party table. */
+const COLUMN_HEADER_WORD = /^(?:group|company\s+only|separate|stand-?alone)$/iu;
 
 /** OCR drops a small word of a title: "STATEMENT CASH FLOWS" is "STATEMENT OF CASH FLOWS". Only before a title's own next word, and only on OCRed text. */
 const LOST_OF = /\b(statement)\s+(?=cash\s*flows?\b|financial\s*position\b|profit\s+(?:or|and|&)\s+loss\b)/iu;
@@ -249,8 +252,8 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
       bannerBasis = basisFrom(banner[1]);
       decision.basis = bannerBasis;
     }
-    const headingText = segments.join(' ');
-    if (SUB_ENTITY.test(headingText) || SUB_ENTITY_ACRONYM.test(headingText)) {
+    const headingText = titleHeading(text);
+    if (isSubEntity(headingText)) {
       decision.reasons.push(WINDOW_TAKAFUL.test(headingText) ? "window takaful operations: another reporting entity's statements, not the company's" : "a fund, segment or associate: another reporting entity's statements, not the company's (P11)");
       continue;
     }
@@ -262,7 +265,6 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
     // A title drawn as outlines is not in the text layer: read from the page image (rule P8).
     const image = page.imageTitle ? headingCandidates(page.imageTitle.normalize('NFKC')) : null;
     const titles = titlesIn([...segments, ...joined, ...(image?.segments ?? []), ...(image?.joined ?? [])], page.kind === 'scanned' || image !== null);
-    const lineBasis = basisLine(segments, page.kind === 'scanned');
     if (titles.length === 0) titles.push(...titlesIn([undoubled(segments)]));
     // Under a "Notes to the ... financial statements" running head a statement title is a note's
     // caption (a Shariah or segment disclosure that restates a few lines), not the statement.
@@ -273,6 +275,7 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
       titles.length = 0;
     }
     const other = otherTitle([...segments, ...joined]);
+    const lineBasis = basisLine(headingCandidates(titleBlock(text)).segments, page.kind === 'scanned', titles.length > 0 || other !== null, image !== null);
     if (titles.length === 0) {
       if (other) {
         decision.class = other.type;
@@ -417,16 +420,34 @@ function headingCandidates(text: string): { segments: string[]; joined: string[]
 /**
  * The basis printed on a heading line of its own above the title ("CONDENSED INTERIM CONSOLIDATED" /
  * "STATEMENT OF PROFIT OR LOSS"). It names this page's statement, so it outranks a banner seen on an
- * earlier page.
+ * earlier page. `lead` is the title block only (never a table row), and the page must carry a
+ * statement title: a bare basis word on a page with none is a column header or a label.
+ * "Group", "company only", "separate" and "standalone" double as the column headers of segment and
+ * related-party notes, which sit below the title; they count only above it.
  */
-function basisLine(segments: string[], ocr: boolean): ConsolidationBasis | null {
-  for (const segment of segments) {
+function basisLine(lead: string[], ocr: boolean, hasTitle: boolean, titleFromImage: boolean): ConsolidationBasis | null {
+  if (!hasTitle) return null;
+  // A title wrapped over two lines starts at the first; a basis line above a title is not that title's first half.
+  const prefixOnly = (segment: string) => TITLE_PREFIX.exec(`${segment} `)?.[0].length === segment.length + 1;
+  const titleAt = titleFromImage ? lead.length : lead.findIndex((segment, index) => titlesIn([segment, ...(prefixOnly(segment) ? [] : [`${segment} ${lead[index + 1] ?? ''}`])], ocr).length > 0 || otherTitle([segment]) !== null);
+  for (const [index, segment] of lead.entries()) {
     const line = `${(ocr ? segment.replace(OCR_MARKS, '') : segment).trim()} `;
     const prefix = TITLE_PREFIX.exec(line)?.[0] ?? '';
     const word = BASIS_WORD.exec(prefix)?.[1];
-    if (word && prefix.length === line.length) return basisFrom(word);
+    if (!word || prefix.length !== line.length) continue;
+    if (COLUMN_HEADER_WORD.test(word) && (titleAt < 0 || index >= titleAt)) continue;
+    return basisFrom(word);
   }
   return null;
+}
+
+/** Heading text of the title block (see `titleBlock`), title words mended, for the sub-entity test. */
+function titleHeading(text: string): string {
+  return headingCandidates(titleBlock(text)).segments.join(' ');
+}
+
+function isSubEntity(heading: string): boolean {
+  return SUB_ENTITY.test(heading) || SUB_ENTITY_ACRONYM.test(heading);
 }
 
 function otherTitle(segments: string[]): { type: PageClass; basis: ConsolidationBasis | null; text: string } | null {
@@ -703,8 +724,7 @@ function modalFiler(analysis: DocumentAnalysis): string | null {
   for (const page of analysis.pages) {
     if (page.kind === 'blank') continue;
     const { segments, joined } = headingCandidates(page.text.normalize('NFKC'));
-    const headingText = segments.join(' ');
-    if (SUB_ENTITY.test(headingText) || SUB_ENTITY_ACRONYM.test(headingText)) continue;
+    if (isSubEntity(titleHeading(page.text.normalize('NFKC')))) continue;
     if (titlesIn([...segments, ...joined], page.kind === 'scanned').length === 0 && !otherTitle([...segments, ...joined])) continue;
     const entity = segments.map((segment) => ENTITY_LINE.exec(segment)?.[0]).find(Boolean);
     if (!entity) continue;
