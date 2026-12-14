@@ -1,0 +1,319 @@
+import { describe, expect, it } from 'vitest';
+import type { Statement } from '../src/financials/definitions.js';
+import type { ReportedValue } from '../src/financials/derive.js';
+import type { DocumentAnalysis, PageAnalysis } from '../src/pipeline/analyse.js';
+import { basisSignals, footerBases, judgeBasis, type BasisSignal } from '../src/pipeline/basis.js';
+import { classifyPages } from '../src/pipeline/classify.js';
+import { comprehensiveIncome, equityRollForward, type ProofTable } from '../src/pipeline/equity.js';
+import { matchRows } from '../src/pipeline/labels.js';
+import { parseFigure, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
+import { proveFiling } from '../src/pipeline/proof.js';
+import { confirmTotals, valuesFromMatches } from '../src/pipeline/validate.js';
+
+type Basis = 'consolidated' | 'unconsolidated' | 'unknown';
+const TITLE = (basis: 'consolidated' | 'unconsolidated'): BasisSignal => ({ source: 'title', basis });
+const FOOTER = (basis: 'consolidated' | 'unconsolidated'): BasisSignal => ({ source: 'footer', basis });
+const BANNER = (basis: 'consolidated' | 'unconsolidated'): BasisSignal => ({ source: 'banner', basis });
+
+function row(id: string, label: string, cells: string[], headings: string[] = []): StatementRow {
+  return { id, page: 1, label, cells, values: cells.map(parseFigure), note: null, headings, ocr: false };
+}
+
+function table(statementType: StatementTable['statementType'], basis: Basis, rows: StatementRow[], signals: BasisSignal[]): StatementTable {
+  const months = statementType === 'balance_sheet' ? 0 : 12;
+  return {
+    statementType,
+    basis,
+    pages: [1],
+    method: 'docling-pdf',
+    title: '',
+    unitScale: 1000,
+    unitPrinted: true,
+    columns: [
+      { index: 0, header: '2025', periodEnd: '2025-06-30', months, kept: true },
+      { index: 1, header: '2024', periodEnd: '2024-06-30', months, kept: true },
+    ],
+    rows,
+    problems: [],
+    basisSignals: signals,
+  };
+}
+
+const KIND = { income_statement: 'income', balance_sheet: 'balance', cash_flow: 'cash_flow' } as const satisfies Record<string, Statement>;
+function valuesOf(tables: StatementTable[]): ReportedValue[] {
+  return tables.flatMap((item, index) => {
+    const kind = KIND[item.statementType];
+    return valuesFromMatches(kind, item, matchRows(kind, item.rows).matches, confirmTotals(item), [], index);
+  });
+}
+
+/** Hand-made figures in thousands. Assets 1,200 = equity 700 + payables 500; 2024: 1,000 = 550 + 450. */
+const balanceRows = (cash = ['500', '400'], assets = ['1,200', '1,000']) => [
+  row('a1', 'Cash and bank balances', cash, ['ASSETS', 'CURRENT ASSETS']),
+  row('a2', 'Trade debts', ['700', '600']),
+  row('a3', 'TOTAL ASSETS', assets),
+  row('e1', 'Share capital', ['300', '300'], ['EQUITY AND LIABILITIES', 'SHARE CAPITAL AND RESERVES']),
+  row('e2', 'Unappropriated profit', ['400', '250']),
+  row('e3', '', ['700', '550']),
+  row('l1', 'Trade and other payables', ['500', '450'], ['CURRENT LIABILITIES']),
+  row('l2', 'Total equity and liabilities', ['1,200', '1,000']),
+];
+/** 400 + 100 = 500 (2025); 350 + 50 = 400 (2024). */
+const cashRows = (end = ['500', '400']) => [
+  row('c0', 'Profit before taxation', ['500', '400']),
+  row('c1', 'Cash and cash equivalents at beginning of the year', ['400', '350']),
+  row('c2', 'Net increase in cash and cash equivalents', ['100', '50']),
+  row('c3', 'Cash and cash equivalents at end of the year', end),
+];
+/** 2,000 - 1,200 = 800; 500 - 150 = 350. */
+const incomeRows = (profit = ['350', '280']) => [
+  row('i1', 'Revenue - net', ['2,000', '1,800']),
+  row('i2', 'Cost of sales', ['(1,200)', '(1,100)']),
+  row('i3', 'Gross profit', ['800', '700']),
+  row('i4', 'Profit before taxation', ['500', '400']),
+  row('i5', 'Taxation', ['(150)', '(120)']),
+  row('i6', 'Profit after taxation', profit),
+];
+
+const set = (basis: Basis, signals: BasisSignal[], overrides: { cash?: string[]; end?: string[]; assets?: string[]; profit?: string[] } = {}) => [
+  table('balance_sheet', basis, balanceRows(overrides.cash, overrides.assets), signals),
+  table('income_statement', basis, incomeRows(overrides.profit), signals),
+  table('cash_flow', basis, cashRows(overrides.end), signals),
+];
+
+const prove = (tables: StatementTable[], proofs: ProofTable[] = []) => {
+  const result = proveFiling(tables, valuesOf(tables), proofs);
+  return { ...result, kept: new Set(result.values.map((value) => `${value.statement}|${value.basis}`)), reasons: result.unproven.map((item) => `${item.statement}|${item.basis}: ${item.reason}`) };
+};
+
+describe('basis signals (BA1)', () => {
+  it('reads the closing sentence a statement page prints, and only that sentence', () => {
+    expect(footerBases('The annexed notes 1 to 30 form an integral part of these unconsolidated condensed interim financial statements.')).toEqual(['unconsolidated']);
+    expect(footerBases('form an integral part of these Consolidated Financial Statements')).toEqual(['consolidated']);
+    expect(footerBases('These standalone financial statements and these group financial statements')).toEqual(['unconsolidated', 'consolidated']);
+    expect(footerBases('the auditors reported on the consolidated financial statements of the company')).toEqual([]);
+  });
+
+  it('ranks a banner below the page: it is dropped when the title names a basis', () => {
+    const text = 'x';
+    expect(basisSignals({ title: 'consolidated', line: null, banner: 'unconsolidated', text })).toEqual([TITLE('consolidated')]);
+    expect(basisSignals({ title: null, line: null, banner: 'unconsolidated', text })).toEqual([BANNER('unconsolidated')]);
+    expect(basisSignals({ title: null, line: 'consolidated', banner: 'unknown', text: 'integral part of the unconsolidated financial statements' }).map((signal) => `${signal.source}:${signal.basis}`)).toEqual(['line:consolidated', 'footer:unconsolidated']);
+  });
+
+  it('proves a label only when the signals agree', () => {
+    expect(judgeBasis('unconsolidated', [TITLE('unconsolidated'), FOOTER('unconsolidated')]).standing).toBe('proven');
+    expect(judgeBasis('consolidated', [TITLE('consolidated'), FOOTER('unconsolidated')]).standing).toBe('conflict');
+    expect(judgeBasis('unconsolidated', [BANNER('unconsolidated')]).standing).toBe('weak');
+    expect(judgeBasis('unconsolidated', []).standing).toBe('weak');
+    expect(judgeBasis('unknown', []).standing).toBe('unlabelled');
+    expect(judgeBasis('unconsolidated', [FOOTER('consolidated')]).standing).toBe('conflict');
+  });
+});
+
+describe('basis proof across a filing (BA1-BA3)', () => {
+  it('publishes a complete set whose signals agree', () => {
+    const result = prove(set('unconsolidated', [TITLE('unconsolidated'), FOOTER('unconsolidated')]));
+    expect(result.unproven).toEqual([]);
+    expect([...result.kept].sort()).toEqual(['balance|unconsolidated', 'cash_flow|unconsolidated', 'income|unconsolidated']);
+  });
+
+  it('withholds a statement whose title and closing sentence name different bases', () => {
+    const tables = set('consolidated', [TITLE('consolidated'), FOOTER('unconsolidated')]);
+    expect(prove(tables).reasons.join('\n')).toMatch(/balance\|consolidated: BA1: basis signals disagree/u);
+    expect(prove(tables).values).toEqual([]);
+  });
+
+  it('withholds a non-controlling interest printed under an unconsolidated label', () => {
+    const rows = balanceRows();
+    rows.splice(5, 0, row('e2b', 'Non-controlling interest', ['50', '40']));
+    const tables = [table('balance_sheet', 'unconsolidated', rows, [TITLE('unconsolidated')])];
+    expect(prove(tables).reasons.join()).toMatch(/BA1: .*structure: consolidated/u);
+  });
+
+  it('publishes a banner-only label when the cash flow ties to the balance sheet of that basis, not otherwise', () => {
+    const banner = [BANNER('consolidated')];
+    const tied = prove(set('consolidated', banner));
+    expect(tied.unproven).toEqual([]);
+    const lone = prove([table('balance_sheet', 'consolidated', balanceRows(), banner)]);
+    expect(lone.reasons.join()).toMatch(/balance\|consolidated: BA3: the basis rests only on a banner/u);
+    expect(lone.values).toEqual([]);
+  });
+
+  it('does not publish a statement with no basis beside statements that have one', () => {
+    const tables = [...set('unconsolidated', [TITLE('unconsolidated'), FOOTER('unconsolidated')]), table('income_statement', 'unknown', incomeRows(), [])];
+    expect(prove(tables).reasons.join()).toMatch(/income\|unknown: BA2: no basis is printed/u);
+  });
+
+  it('publishes a single unlabelled set (a company with no group statements)', () => {
+    expect(prove(set('unknown', [])).unproven).toEqual([]);
+  });
+
+  it('detects swapped labels: the consolidated cash flow closes on the unconsolidated cash', () => {
+    const own = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
+    const group = [TITLE('consolidated'), FOOTER('consolidated')];
+    // Consolidated: cash 900 / 800 on the balance sheet (debts 300 / 200, so assets stay 1,200 / 1,000),
+    // profit 600 / 520, and a cash flow 300 + 200 = 500, 340 + 60 = 400: the unconsolidated closing cash.
+    const balance = balanceRows(['900', '800']);
+    balance[1] = row('a2', 'Trade debts', ['300', '200']);
+    const income = [row('i1', 'Revenue - net', ['3,000', '2,500']), row('i2', 'Cost of sales', ['(1,800)', '(1,500)']), row('i3', 'Gross profit', ['1,200', '1,000']), row('i4', 'Profit before taxation', ['800', '700']), row('i5', 'Taxation', ['(200)', '(180)']), row('i6', 'Profit after taxation', ['600', '520'])];
+    const cash = [row('c0', 'Profit before taxation', ['800', '700']), row('c1', 'Cash and cash equivalents at beginning of the year', ['300', '340']), row('c2', 'Net increase in cash and cash equivalents', ['200', '60']), row('c3', 'Cash and cash equivalents at end of the year', ['500', '400'])];
+    const tables = [...set('unconsolidated', own), table('balance_sheet', 'consolidated', balance, group), table('income_statement', 'consolidated', income, group), table('cash_flow', 'consolidated', cash, group)];
+    const result = prove(tables);
+    expect(result.reasons.join('\n')).toMatch(/cash_flow\|consolidated: BA3: the consolidated cash flow's closing cash matches the unconsolidated balance sheet/u);
+    expect(result.reasons.join('\n')).toMatch(/balance\|consolidated: BA3/u);
+    expect([...result.kept].sort()).toEqual(['balance|unconsolidated', 'cash_flow|unconsolidated', 'income|consolidated', 'income|unconsolidated']);
+  });
+
+  it('withholds both when the two bases print identical figures', () => {
+    const a = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
+    const b = [TITLE('consolidated'), FOOTER('consolidated')];
+    const result = prove([...set('unconsolidated', a), ...set('consolidated', b)]);
+    expect(result.values).toEqual([]);
+    expect(result.reasons.join('\n')).toMatch(/BA2: the consolidated and unconsolidated income print the same/u);
+  });
+
+  it('requires two complete sets when both bases are printed, unless two signals prove the label', () => {
+    const own = set('unconsolidated', [TITLE('unconsolidated'), FOOTER('unconsolidated')]);
+    const groupBalance = (signals: BasisSignal[]) => table('balance_sheet', 'consolidated', balanceRows(['900', '800'], ['1,600', '1,400']).map((item) => (item.id === 'a2' ? row('a2', 'Trade debts', ['700', '600']) : item.id === 'l2' ? row('l2', 'Total equity and liabilities', ['1,600', '1,400']) : item.id === 'l1' ? row('l1', 'Trade and other payables', ['900', '850']) : item)), signals);
+    const single = prove([...own, groupBalance([TITLE('consolidated')])]);
+    expect(single.reasons.join()).toMatch(/balance\|consolidated: BA2: both bases are printed but the consolidated set lacks income, cash_flow/u);
+    const doubly = prove([...own, groupBalance([TITLE('consolidated'), FOOTER('consolidated')])]);
+    expect(doubly.kept.has('balance|consolidated')).toBe(true);
+  });
+});
+
+describe('closing arithmetic (BA5)', () => {
+  const signals = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
+
+  it('withholds a balance sheet whose assets do not equal equity and liabilities', () => {
+    const tables = [table('balance_sheet', 'unconsolidated', balanceRows(['500', '400'], ['1,250', '1,000']), signals)];
+    const result = prove(tables);
+    expect(result.reasons.join()).toMatch(/balance\|unconsolidated: BA5 2025-06-30: total assets are not proven equal/u);
+    // 2024 still closes (1,000 = 550 + 450) and is published on its own.
+    expect([...new Set(result.values.map((value) => value.periodEnd))]).toEqual(['2024-06-30']);
+  });
+
+  it('withholds a balance sheet with no equity or liability total to tie assets to', () => {
+    const rows = balanceRows().filter((item) => !['e1', 'e2', 'e3', 'l1', 'l2'].includes(item.id));
+    expect(prove([table('balance_sheet', 'unconsolidated', rows, signals)]).reasons.join()).toMatch(/BA5/u);
+  });
+
+  it('withholds a cash flow whose closing cash neither adds up nor matches the balance sheet', () => {
+    const rows = [row('c1', 'Cash and cash equivalents at beginning of the year', ['400', '350']), row('c3', 'Cash and cash equivalents at end of the year', ['777', '400'])];
+    expect(prove([table('cash_flow', 'unconsolidated', rows, signals)]).reasons.join()).toMatch(/cash_flow\|unconsolidated: BA5/u);
+  });
+});
+
+describe('proof statements (BA4)', () => {
+  const signals = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
+  /** Columns: share capital, unappropriated profit, total. 550 + 350 - 200 = 700. */
+  const equity = (closing = '700', profit = '350') =>
+    ({
+      ...table('income_statement', 'unconsolidated', [
+        row('q1', 'Balance as at July 01, 2024', ['300', '250', '550']),
+        row('q2', 'Profit for the year', ['-', profit, profit]),
+        row('q3', 'Other comprehensive income', ['-', '-', '-']),
+        row('q4', 'Total comprehensive income for the year', ['-', profit, profit]),
+        row('q5', 'Final dividend', ['-', '(200)', '(200)']),
+        row('q6', 'Balance as at June 30, 2025', ['300', '400', closing]),
+      ], signals),
+      columns: [],
+    }) satisfies StatementTable;
+
+  it('proves the roll-forward, counting a printed total comprehensive income once', () => {
+    expect(equityRollForward(equity())).toMatchObject({ holds: true, checked: 3, failed: 0, closings: [700 * 1000], profits: [350 * 1000] });
+  });
+
+  it('fails a roll-forward whose closing balance is off by one unit of rounding more than the tolerance', () => {
+    expect(equityRollForward(equity('703'))).toMatchObject({ holds: false, failed: 1 });
+  });
+
+  it('skips a column holding an unreadable figure rather than guessing it', () => {
+    const broken = equity();
+    broken.rows[1] = { ...broken.rows[1]!, cells: ['-', '35x', '350'], values: [0, null, 350] };
+    expect(equityRollForward(broken)).toMatchObject({ checked: 2, failed: 0 });
+  });
+
+  it('proves total comprehensive income = profit + other comprehensive income per column', () => {
+    const oci = table('income_statement', 'unconsolidated', [
+      row('o1', 'Profit for the year', ['350', '280']),
+      row('o2', 'Surplus on revaluation', ['30', '20']),
+      row('o3', 'Remeasurement of defined benefit plan', ['10', '5']),
+      row('o4', 'Other comprehensive income for the year - net of tax', ['40', '25']),
+      row('o5', 'Total comprehensive income for the year', ['390', '305']),
+    ], signals);
+    expect(comprehensiveIncome(oci).map((column) => [column.periodEnd, column.profit, column.total, column.holds])).toEqual([['2025-06-30', 350_000, 390_000, true], ['2024-06-30', 280_000, 305_000, true]]);
+    oci.rows[4] = row('o5', 'Total comprehensive income for the year', ['395', '305']);
+    expect(comprehensiveIncome(oci)[0]!.holds).toBe(false);
+  });
+
+  it('credits the statements an equity statement ties to, and withholds an income statement that disagrees with it', () => {
+    const banner = [BANNER('unconsolidated')];
+    const good: ProofTable = { type: 'equity_changes', basis: 'unconsolidated', signals, table: equity() };
+    // Income statement and balance sheet alone would be banner-only: the equity statement is the tie.
+    const alone = [table('balance_sheet', 'unconsolidated', balanceRows(), banner), table('income_statement', 'unconsolidated', incomeRows(), banner)];
+    expect(prove(alone).values).toEqual([]);
+    expect(prove(alone, [good]).unproven).toEqual([]);
+  });
+
+  it('withholds the unconsolidated income statement when the equity statement carries the other basis profit', () => {
+    const group = [TITLE('consolidated'), FOOTER('consolidated')];
+    const own = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
+    // The consolidated income statement earns 600 (hand-made); the unconsolidated one 350.
+    const consolidatedIncome = table('income_statement', 'consolidated', [row('i1', 'Revenue - net', ['3,000', '2,500']), row('i2', 'Cost of sales', ['(1,800)', '(1,500)']), row('i3', 'Gross profit', ['1,200', '1,000']), row('i4', 'Profit before taxation', ['800', '700']), row('i5', 'Taxation', ['(200)', '(180)']), row('i6', 'Profit after taxation', ['600', '520'])], group);
+    const tables = [table('balance_sheet', 'unconsolidated', balanceRows(), own), table('income_statement', 'unconsolidated', incomeRows(), own), consolidatedIncome];
+    // The statement is headed unconsolidated, but its profit is 600 and the equity closes at 700 (the unconsolidated balance sheet's).
+    const mislabelled: ProofTable = { type: 'equity_changes', basis: 'unconsolidated', signals: own, table: { ...equity('700', '600'), rows: equity('700', '600').rows.map((item) => (item.id === 'q5' ? row('q5', 'Final dividend', ['-', '(450)', '(450)']) : item)) } };
+    expect(equityRollForward(mislabelled.table).holds).toBe(true);
+    expect(prove(tables, [mislabelled]).reasons.join()).toMatch(/income\|unconsolidated: BA3: the unconsolidated equity changes statement ties to the consolidated income statement/u);
+  });
+});
+
+describe('sub-entities and the filer (P11)', () => {
+  const page = (pageNumber: number, text: string): PageAnalysis => ({ pageNumber, kind: 'native', text, overlay: '', textSource: 'pdftotext', chars: text.length, imageCoverage: 0, width: 612, height: 792 });
+  const body = Array.from({ length: 8 }, (_, index) => `  Cash and bank balances ${index}      ${index + 1},000    ${index + 2},000\n  Total assets      ${index + 3},000    ${index + 4},000`).join('\n') + '\n  Total equity and liabilities      9,000    8,000\n  Gross profit    1,000    900\n  Profit before taxation    800    700\n  Cost of sales    500    400';
+  const analyse = (pages: PageAnalysis[]): DocumentAnalysis => ({ pageCount: pages.length, ms: 0, pages });
+  const statement = (entity: string, title: string) => `${entity}\n${title}\nAs at June 30, 2025\n${body}\nThe annexed notes form an integral part of these unconsolidated financial statements.`;
+
+  it("does not take an operator's fund or an associate's statements for the company's", () => {
+    const result = classifyPages(analyse([
+      page(1, statement('EXAMPLE TAKAFUL LIMITED', "Statement of Financial Position - Operator's Fund")),
+      page(2, statement('EXAMPLE TAKAFUL LIMITED', 'Statement of Financial Position - OPF')),
+      page(3, statement('EXAMPLE TAKAFUL LIMITED', 'Statement of Financial Position')),
+    ]));
+    expect(result.statements.map((item) => item.pages[0])).toEqual([3]);
+    expect(result.pages[0]!.reasons.join()).toMatch(/P11/u);
+  });
+
+  it('takes the filer as the name most statement pages carry, not the first', () => {
+    const result = classifyPages(analyse([
+      page(1, statement('SUBSIDIARY HOLDINGS LIMITED', 'Statement of Financial Position')),
+      page(2, statement('EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Financial Position')),
+      page(3, statement('EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Profit or Loss')),
+      page(4, statement('EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Changes in Equity')),
+    ]));
+    expect(result.statements.map((item) => `${item.statementType}:${item.pages[0]}`)).toEqual(['balance_sheet:2', 'income_statement:3']);
+  });
+
+  it('takes the basis from the closing sentence when the title and heading print none, and records the signals', () => {
+    const result = classifyPages(analyse([page(1, statement('EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Financial Position'))]));
+    expect(result.statements[0]).toMatchObject({ basis: 'unconsolidated', signals: [{ source: 'footer', basis: 'unconsolidated' }] });
+  });
+
+  it('reads a group or company-only title as a basis word', () => {
+    const titles = ['Group Statement of Financial Position', 'Company Only Statement of Financial Position'];
+    const bases = titles.map((title) => classifyPages(analyse([page(1, statement('EXAMPLE TEXTILE MILLS LIMITED', title).replace(/ these unconsolidated/u, ' these'))])).statements[0]?.basis);
+    expect(bases).toEqual(['consolidated', 'unconsolidated']);
+  });
+
+  it('selects the equity and comprehensive income pages as proof, never as published statements', () => {
+    const result = classifyPages(analyse([
+      page(1, statement('EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Financial Position')),
+      page(2, statement('EXAMPLE TEXTILE MILLS LIMITED', 'Statement of Changes in Equity')),
+    ]));
+    expect(result.proofs).toMatchObject([{ type: 'equity_changes', basis: 'unconsolidated', pages: [2] }]);
+    expect(result.statements.map((item) => item.statementType)).toEqual(['balance_sheet']);
+    expect(result.selectedPages).toEqual([1, 2]);
+  });
+});

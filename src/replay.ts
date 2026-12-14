@@ -7,7 +7,8 @@ import { buildPeriods, droppedItemKeys, type PeriodFigures, type ReportedValue }
 import { runCommand } from './extraction.js';
 import type { DocumentAnalysis, PageAnalysis } from './pipeline/analyse.js';
 import { classifyPages, type Classification } from './pipeline/classify.js';
-import { buildStatements, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
+import { proveFiling, type Unproven } from './pipeline/proof.js';
+import { buildStatements, readProofTables, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
 import type { Correction } from './pipeline/constraint-types.js';
 import { rereadCells } from './pipeline/reread.js';
 import { normalizeLabel } from './pipeline/labels.js';
@@ -355,6 +356,8 @@ export interface Replayed {
   tables: StatementTable[];
   corrections: Correction[];
   unresolved: Array<{ constraint: string; reason: string }>;
+  /** Statements read but withheld: basis or arithmetic not proven (BA1-BA5). */
+  unproven: Unproven[];
   /** With `reclassify`: the statement pages the run chose and those chosen now ("balance_sheet/unknown:7 ..."). */
   selection?: { saved: string; now: string };
 }
@@ -396,7 +399,9 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
     return native.length ? rereadCells(path.join(dir, 'source.pdf'), analysis, suspect, native, dir, { maxOcrPages: 0 }) : new Map();
   };
   const verified = await verifyStatements(tables, drops, reread);
-  const { values, summaries, corrections, unresolved } = verified;
+  const { summaries, corrections, unresolved } = verified;
+  const proved = proveFiling(verified.tables, verified.values, classification ? readProofTables(classification, pages, { periodEnded: options.periodEnded ?? null }, analysis, verified.tables) : []);
+  const values = proved.values;
   const notes = classification ? readNotes(classification.notes, pages, analysis, verified.tables, values, drops) : [];
   const periods = buildPeriods([...values, ...notes], () => null, droppedItemKeys(drops));
   const diagnosis = diagnoseFiling({
@@ -407,7 +412,7 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
     drops,
   });
   const selection = options.reclassify ? { saved: statementPages(saved), now: statementPages(classification) } : undefined;
-  return { values, notes, summaries, drops, periods, tables: verified.tables, corrections, unresolved, diagnosis, ...(selection ? { selection } : {}) };
+  return { values, notes, summaries, drops, periods, tables: verified.tables, corrections, unresolved, diagnosis, unproven: proved.unproven, ...(selection ? { selection } : {}) };
 }
 
 function statementPages(classification: Classification | null): string {

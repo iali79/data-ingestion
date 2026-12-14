@@ -41,6 +41,8 @@ export interface FinancialsLog {
   plausibility: string[];
   /** Present only when something needs the server's attention, e.g. the task's period was impossible and read as unknown (rule C14). */
   flags?: string[];
+  /** Statements read but withheld because their basis or arithmetic is not proven (BA1-BA5), with the reason. Absent when none. */
+  unproven?: Array<{ statement: string; basis: string; reason: string }>;
 }
 
 interface Envelope {
@@ -126,5 +128,6 @@ export function financialsLog(result: FilingResult): FinancialsLog {
     unresolved: result.unresolved.slice(0, 50).map((item) => ({ constraint: item.constraint.slice(0, 120), reason: item.reason.slice(0, 200) })),
     plausibility: result.plausibility.slice(0, 50).map((problem) => problem.slice(0, 200)),
     ...(result.flags.length > 0 ? { flags: result.flags.slice(0, 5).map((flag) => flag.slice(0, 200)) } : {}),
+    ...(result.unproven.length > 0 ? { unproven: result.unproven.slice(0, 12).map((item) => ({ statement: item.statement, basis: item.basis, reason: item.reason.slice(0, 240) })) } : {}),
   };
 }

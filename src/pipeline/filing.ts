@@ -16,6 +16,8 @@ import { buildConstraints, ratioProblems } from './constraints.js';
 import { cellKey, cellValue, residual, type CellRef, type Correction, type Reading } from './constraint-types.js';
 import { applyCorrections, repairCells, type RepairResult } from './repair.js';
 import { rereadCells } from './reread.js';
+import type { ProofTable } from './equity.js';
+import { proveFiling, type Unproven } from './proof.js';
 
 /**
  * One filing through every stage:
@@ -40,6 +42,8 @@ export interface FilingResult {
   plausibility: string[];
   /** Things the server should correct or know, e.g. an impossible task period (rule C14). Empty when none. */
   flags: string[];
+  /** Statements read but not published, each with the reason its basis or arithmetic is not proven (BA1-BA5). */
+  unproven: Unproven[];
   timings: Record<string, number>;
 }
 
@@ -110,7 +114,7 @@ export async function extractFilingFinancials(
 
   const subset = await time('subset', () => subsetPages(pdf, analysis, classification.selectedPages, workDir));
   const statementPages = (chosen: Classification) => new Set(chosen.statements.flatMap((statement) => statement.pages));
-  let tables: TableExtraction = await time('tables', () => extractTables(subset, workDir, statementPages(classification)));
+  let tables: TableExtraction = await time('tables', () => extractTables(subset, workDir, new Set([...statementPages(classification), ...(classification.proofs ?? []).flatMap((proof) => proof.pages)])));
 
   // One reading of the filing's statements, from the pages as read: build, apply the admin unit hint,
   // verify and repair, validate. Run again with another candidate page when a statement delivers nothing.
@@ -147,7 +151,11 @@ export async function extractFilingFinancials(
 
   const { drops, verified } = current;
   const statementTables = verified.tables;
-  const { values, summaries, corrections, unresolved } = verified;
+  const { summaries, corrections, unresolved } = verified;
+  // BA1-BA5: only statements whose basis and arithmetic are proven are published.
+  const proofTables = readProofTables(classification, tables.pages, columnsFiling, analysis, statementTables, hints?.unitScale);
+  const proved = proveFiling(statementTables, verified.values, proofTables);
+  const values = proved.values;
   // Notes last: they are delivered only when they reconcile with the checked statements.
   values.push(...readNotes(classification.notes, tables.pages, analysis, statementTables, values, drops));
   await writeJson(workDir, 'statements.json', { statements: summaries, tables: statementTables });
@@ -159,7 +167,29 @@ export async function extractFilingFinancials(
   const plausibility = periods.flatMap((period) => ratioProblems(period).map((problem) => `${period.periodEnd}/${period.months} ${period.basis}: ${problem}`));
   const evidencePages = [...new Set(values.map((value) => value.page).filter((page): page is number => page !== null))].sort((a, b) => a - b);
   const evidence = evidencePages.map((pageNumber) => pageEvidence(pageNumber, analysis, statementTables));
-  return { periods, evidence, analysis, classification, statements: summaries, drops, corrections, unresolved, plausibility, flags: taskPeriod.flag ? [taskPeriod.flag] : [], timings };
+  return { periods, evidence, analysis, classification, statements: summaries, drops, corrections, unresolved, plausibility, flags: taskPeriod.flag ? [taskPeriod.flag] : [], unproven: proved.unproven, timings };
+}
+
+/**
+ * The comprehensive income and equity statements, read with the table builder like any other
+ * statement (their columns are not dated, which only the income statement's need). They publish
+ * nothing; proof.ts uses their arithmetic and the figures they carry from the other statements.
+ */
+export function readProofTables(
+  classification: Classification,
+  pages: PageTables[],
+  filing: { periodEnded: string | null; annual?: boolean; fiscalYearEnd?: string | null },
+  analysis: DocumentAnalysis | null,
+  statements: StatementTable[],
+  unitHint?: number,
+): ProofTable[] {
+  const printed = new Set(statements.filter((table) => table.unitPrinted).map((table) => table.unitScale));
+  return (classification.proofs ?? []).map((proof) => {
+    const table = buildStatementTable({ statementType: 'income_statement', basis: proof.basis, pages: proof.pages, signals: proof.signals }, pages, { periodEnded: filing.periodEnded, annual: filing.annual, yearEndMonthDay: filing.fiscalYearEnd ?? null }, layoutText(analysis));
+    if (unitHint) table.unitScale = unitHint;
+    else if (!table.unitPrinted && printed.size === 1) table.unitScale = [...printed][0]!;
+    return { type: proof.type, basis: proof.basis, signals: proof.signals, table };
+  });
 }
 
 /**

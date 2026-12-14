@@ -36,7 +36,7 @@ describe('reviewer hints', () => {
     const balance = hinted.statements.filter((statement) => statement.statementType === 'balance_sheet');
     expect(balance).toEqual([
       { statementType: 'balance_sheet', basis: 'consolidated', pages: [90] },
-      { statementType: 'balance_sheet', basis: 'unconsolidated', pages: [82], hinted: true },
+      { statementType: 'balance_sheet', basis: 'unconsolidated', pages: [82], hinted: true, signals: [{ source: 'hint', basis: 'unconsolidated' }] },
     ]);
     expect(hinted.statements.find((statement) => statement.statementType === 'income_statement')?.pages).toEqual([83]);
     expect(hinted.selectedPages).toEqual([82, 83, 90, 99]);
