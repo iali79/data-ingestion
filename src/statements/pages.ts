@@ -47,7 +47,10 @@ export const TITLES: Array<[StatementType, RegExp]> = [
 ];
 
 /** Words that may precede a title: "Unconsolidated Condensed Interim Statement of ...". */
-export const TITLE_PREFIX = /^(?:(?:un-?consolidated|consolidated|separate|standalone|condensed|interim)\s+)*/iu;
+export const TITLE_PREFIX = /^(?:(?:un-?consolidated|consolidated|separate|stand-?alone|company\s+only|group|condensed|interim)\s+)*/iu;
+
+/** Every word a statement's heading uses for its basis; "group" is the consolidated one, "company only" the unconsolidated one. */
+export const BASIS_WORD = /\b(un-?consolidated|separate|stand-?alone|company\s+only|consolidated|group)\b/iu;
 
 /**
  * Pages that reuse statement wording against a different table: multi-year summaries and
@@ -118,7 +121,7 @@ function titlesOn(segments: string[]): Array<{ type: StatementType; basis: Conso
     if (!type || titles.some((title) => title.type === type)) continue;
     // "Statement of Comprehensive Income" alone restates profit for the year; skip it.
     if (type === 'income_statement' && /^statement\s+of\s+income/iu.test(rest) === false && /comprehensive/iu.test(rest) && !/profit/iu.test(rest)) continue;
-    const word = /\b(un-?consolidated|separate|standalone|consolidated)\b/iu.exec(prefix)?.[1];
+    const word = BASIS_WORD.exec(prefix)?.[1];
     titles.push({ type, basis: word ? basisFrom(word) : null });
   }
   return titles;
@@ -193,5 +196,5 @@ export function figureLines(text: string): number {
 
 export function basisFrom(word: string | undefined): ConsolidationBasis {
   if (!word) return 'unknown';
-  return /^(un-?consolidated|separate|standalone)$/iu.test(word) ? 'unconsolidated' : 'consolidated';
+  return /^(un-?consolidated|separate|stand-?alone|company only)$/iu.test(word.replace(/\s+/gu, ' ')) ? 'unconsolidated' : 'consolidated';
 }

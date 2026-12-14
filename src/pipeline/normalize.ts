@@ -1,4 +1,5 @@
 import type { ConsolidationBasis, StatementType } from '../parser.js';
+import type { BasisSignal } from './basis.js';
 import type { Statement } from '../financials/definitions.js';
 import { monthsSince, unitFromHeaders, unitFromText } from '../financials/conventions.js';
 import type { SelectedStatement } from './classify.js';
@@ -54,6 +55,8 @@ export interface StatementTable {
   columns: StatementColumn[];
   rows: StatementRow[];
   problems: string[];
+  /** What the page says about its basis (basis.ts), copied from the classification for the proof stage. */
+  basisSignals?: BasisSignal[];
 }
 
 const KIND: Record<StatementType, Statement> = { income_statement: 'income', balance_sheet: 'balance', cash_flow: 'cash_flow' };
@@ -187,6 +190,7 @@ export function buildStatementTable(
     columns: [],
     rows: [],
     problems,
+    ...(statement.signals ? { basisSignals: statement.signals } : {}),
   };
   if (pieces.length === 0) {
     problems.push('no table found on the statement pages');
