@@ -7,6 +7,7 @@ import { classifyPages } from '../src/pipeline/classify.js';
 import { comprehensiveIncome, equityRollForward, type ProofTable } from '../src/pipeline/equity.js';
 import { matchRows } from '../src/pipeline/labels.js';
 import { parseFigure, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
+import { proveStatements } from '../src/pipeline/filing.js';
 import { proveFiling, type PeriodContext } from '../src/pipeline/proof.js';
 import { confirmTotals, valuesFromMatches } from '../src/pipeline/validate.js';
 
@@ -304,6 +305,19 @@ describe('the length of the period (BA7)', () => {
   it('holds an annual filing to 12 months when no year-end is known', () => {
     expect(prove(titled('Statement of Profit or Loss', 9), [], { annual: true, yearEnd: null }).reasons.join('\n')).toMatch(/BA7 2025-06-30: .*is 12 months into the financial year of an annual filing/u);
     expect(prove(titled('Statement of Profit or Loss', 12), [], { annual: true, yearEnd: null }).unproven).toEqual([]);
+  });
+
+  it("production and replay take the year-end from the filing's own balance sheet", () => {
+    // The balance sheet's columns end on June 30, so the year ends in June; the income statement's
+    // 12-month column ends on September 30, three months into the next year.
+    const [balance, income, cash] = titled('Statement of Profit or Loss');
+    const shifted: StatementTable = { ...income!, columns: income!.columns.map((column) => ({ ...column, periodEnd: `${column.periodEnd!.slice(0, 4)}-09-30` })) };
+    const tables = [balance!, shifted, cash!];
+    const result = proveStatements(null, [], { periodEnded: '2025-09-30' }, null, { tables, values: valuesOf(tables) });
+    expect(result.unproven.map((item) => `${item.statement}: ${item.reason}`)).toEqual([
+      'income: BA7 2025-09-30: the columns are labelled 12 months, but 2025-09-30 is 3 months into the financial year',
+      'income: BA7 2024-09-30: the columns are labelled 12 months, but 2024-09-30 is 3 months into the financial year',
+    ]);
   });
 
   it('leaves a column that prints its own length to its header', () => {
