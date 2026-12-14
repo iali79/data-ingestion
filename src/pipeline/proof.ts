@@ -5,7 +5,7 @@ import { buildConstraints } from './constraints.js';
 import { holds } from './constraint-types.js';
 import { comprehensiveIncome, equityRollForward, type ProofTable } from './equity.js';
 import { monthsSince } from '../financials/conventions.js';
-import { periodPhrases, titlePeriodLength, type StatementColumn, type StatementTable } from './normalize.js';
+import { headerLengths, titlePeriodLength, type StatementColumn, type StatementTable } from './normalize.js';
 
 /**
  * The publication gate (rules BA1-BA7). Run on the values every other check has already confirmed,
@@ -235,7 +235,7 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
  */
 function lengthProblem(table: StatementTable, column: StatementColumn, period: PeriodContext): string | null {
   if (column.months === null || !column.periodEnd) return null;
-  const own = periodPhrases(column.header);
+  const own = headerLengths(column.header);
   const printed = own.size > 0 ? (own.size === 1 ? [...own][0]! : null) : titlePeriodLength(table.title);
   if (printed !== null && printed !== column.months) return `the columns are labelled ${column.months} months but the heading prints ${printed}`;
   if (own.size > 0) return null;

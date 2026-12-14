@@ -310,6 +310,9 @@ describe('the length of the period (BA7)', () => {
     const [balance, income, cash] = titled('Statement of Profit or Loss for the year ended June 30, 2025');
     const quarter = (item: StatementTable): StatementTable => ({ ...item, columns: item.columns.map((column) => ({ ...column, header: `Quarter ended ${column.header}`, months: 3 })) });
     expect(prove([balance!, quarter(income!), quarter(cash!)], [], { annual: false, yearEnd: '-12-31' }).reasons.filter((reason) => /BA7/u.test(reason))).toEqual([]);
+    // A month range is a printed length too: "APR-JUN" is three months, six into a December year.
+    const range = (item: StatementTable): StatementTable => ({ ...item, columns: item.columns.map((column) => ({ ...column, header: `APR-JUN ${column.header}`, months: 3 })) });
+    expect(prove([balance!, range(income!), range(cash!)], [], { annual: false, yearEnd: '-12-31' }).reasons.filter((reason) => /BA7/u.test(reason))).toEqual([]);
   });
 });
 

@@ -727,9 +727,7 @@ export function describeColumns(
       (year ? monthYearDate(dating, year, titleDate) : null) ??
       titleDate ??
       (annualFiling ? filing.yearEndMonthDay ?? null : null);
-    const phrases = periodPhrases(dating);
-    // C10: a month range is the column's length; a printed phrase that disagrees makes it unknown.
-    if (range) phrases.add(range.months ?? Number.NaN);
+    const phrases = headerLengths(header);
     const sinceYearEnd = date && filing.yearEndMonthDay ? monthsSince(filing.yearEndMonthDay, date) : null;
     // C9: a header naming two lengths ("Year Ended Quarter": Docling merged the "Half Year Ended"
     // and "Quarter Ended" spans and lost a word) has no length it can be trusted for.
@@ -769,6 +767,19 @@ export function describeColumns(
 export function titlePeriodLength(title: string): number | null {
   const lengths = periodPhrases(title.replace(/\b(?:(first|1st)\s+)?quarter\b/giu, (_whole, first?: string) => (first ? 'three months' : ' ')));
   return lengths.size === 1 ? [...lengths][0]! : null;
+}
+
+/**
+ * The lengths a column header prints: its phrases ("Nine months ended") and, C10, its month range
+ * ("JAN-MAR": three months). A range that is no whole period and a phrase that disagrees with it
+ * make the column's length unknown.
+ */
+export function headerLengths(header: string): Set<number> {
+  const dating = header.replace(/\b(?:Note|NOTE|note)s?(?=[A-Z]|\s|$)/gu, ' ');
+  const lengths = periodPhrases(dating);
+  const range = monthRange(dating);
+  if (range) lengths.add(range.months ?? Number.NaN);
+  return lengths;
 }
 
 /** The period lengths a header's phrases name: "Nine months ended" {9}, "Year Ended Quarter" {12, 3}. */
