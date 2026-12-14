@@ -91,6 +91,7 @@ Gaps:
 | G13, G14 | BA5: a balance sheet period needs B1 or B5, a cash flow period needs F4, F5 or X4 |
 | G15 | opening cash tied to the balance sheet at the start of the period (BA3) |
 | G8 | unchanged: a reviewer hint decides the basis |
+| Review of the branch on real filings | the sub-entity words, the entity and the basis line are read from the title block only (above the first table row); a banner-only label is credited by a tie only through a partner another signal proves; net-assets balance sheets close by B6/B7 and bank cash flows by their own F5; BA7 checks the period length; the gate runs before the alternate-page decision |
 
 Still not proven (stated, not hidden):
 - A set labelled the same way on every signal but swapped as a whole (both bases' titles, closing
@@ -105,3 +106,9 @@ Still not proven (stated, not hidden):
 - Income statement: no new closing identity; V6 plus I1 to I5 and A1 stand (a statement whose profit
   chain cannot be evaluated is still published when A1 confirms its totals).
 - The per-column judgement of BA5 publishes a period that closes beside one that does not.
+- BA5 counts F4 alone as proof of closing cash, though F4 compares the section totals with the net
+  change, not with the closing balance; F5 or X4 is what ties the closing cash.
+- A bank's cash flow does not tie to the balance sheet's cash lines on the face (overdrawn
+  balances and allowances sit in the note), so X4 does not apply to it; its proof is F5 and F4.
+- Coincidence of a stale banner with another statement that carries a real signal is not excluded:
+  a banner-only statement is published when it ties to a titled partner of the same label.
