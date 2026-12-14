@@ -4,10 +4,11 @@ import { independentSignals, judgeBasis, type BasisSignal } from './basis.js';
 import { buildConstraints } from './constraints.js';
 import { holds } from './constraint-types.js';
 import { comprehensiveIncome, equityRollForward, type ProofTable } from './equity.js';
-import type { StatementTable } from './normalize.js';
+import { monthsSince } from '../financials/conventions.js';
+import { periodPhrases, titlePeriodLength, type StatementColumn, type StatementTable } from './normalize.js';
 
 /**
- * The publication gate (rules BA1-BA6). Run on the values every other check has already confirmed,
+ * The publication gate (rules BA1-BA7). Run on the values every other check has already confirmed,
  * it decides which statements may be published at all:
  *
  *   BA1  a statement's basis label is backed by the page itself (title, heading line, closing
@@ -22,6 +23,8 @@ import type { StatementTable } from './normalize.js';
  *   BA5  a balance sheet is published only when assets equal equity and liabilities (B1 or B5), and
  *        a cash flow only when its closing cash is proven (F4, F5 or X4 holds).
  *   BA6  a statement is withheld whole, with the reason, never published partly guessed.
+ *   BA7  the months an income statement or cash flow column is labelled with agree with the
+ *        heading's printed length and the months since the financial year-end.
  */
 export interface Unproven {
   statement: Statement | 'all';
@@ -34,12 +37,18 @@ export interface ProofResult {
   unproven: Unproven[];
 }
 
+/** What the task says about the period, for BA7: the financial year-end ("-12-31") when known, and whether the filing is an annual one. */
+export interface PeriodContext {
+  annual: boolean;
+  yearEnd: string | null;
+}
+
 type Basis = 'consolidated' | 'unconsolidated';
 const OTHER: Record<Basis, Basis> = { consolidated: 'unconsolidated', unconsolidated: 'consolidated' };
 const PRIMARY: Statement[] = ['income', 'balance', 'cash_flow'];
 const KIND = { income_statement: 'income', balance_sheet: 'balance', cash_flow: 'cash_flow' } as const;
 
-export function proveFiling(tables: StatementTable[], values: ReportedValue[], proofs: ProofTable[] = []): ProofResult {
+export function proveFiling(tables: StatementTable[], values: ReportedValue[], proofs: ProofTable[] = [], filingPeriod?: PeriodContext): ProofResult {
   const withheld = new Map<string, Unproven>();
   const withhold = (statement: Statement, basis: string, reason: string) => {
     const key = `${statement}|${basis}`;
@@ -186,9 +195,18 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
   const unproven: Unproven[] = [];
   for (const [index, table] of tables.entries()) {
     const kind = KIND[table.statementType];
-    if (kind === 'income' || isWithheld(kind, table.basis)) continue;
+    if (isWithheld(kind, table.basis)) continue;
     const columns = [...new Set(setOf(kind, table.basis).filter((value) => value.cell?.table === index).map((value) => value.cell!.column))];
     for (const column of columns) {
+      // BA7: the period length the columns are labelled with.
+      const described = table.columns.find((item) => item.index === column);
+      const length = filingPeriod && kind !== 'balance' && described ? lengthProblem(table, described, filingPeriod) : null;
+      if (length) {
+        unprovenColumns.add(`${index}:${column}`);
+        unproven.push({ statement: kind, basis: table.basis, reason: `BA7 ${described!.periodEnd}: ${length}` });
+        continue;
+      }
+      if (kind === 'income') continue;
       const touching = (rule: RegExp) => constraints.filter((constraint) => rule.test(constraint.rule) && constraint.terms.some((term) => term.cell.table === index && term.cell.column === column)).map((constraint) => holds(tables, constraint));
       const [primary, bankSides] = kind === 'balance' ? [touching(/^(?:B1|B5)$/u), [touching(/^B6$/u), touching(/^B7$/u)]] : [touching(/^(?:F4|F5|X4)$/u), []];
       const closes = primary.includes(true) || (bankSides.length > 0 && bankSides.every((side) => side.includes(true)));
@@ -206,6 +224,25 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
 
   const kept = values.filter((value) => !isWithheld(value.statement, value.basis) && !(value.cell && unprovenColumns.has(`${value.cell.table}:${value.cell.column}`)));
   return { values: kept, unproven: [...withheld.values(), ...unproven] };
+}
+
+/**
+ * BA7: a column's length in months agrees with what the page and the filing say. A header that
+ * prints a length ("Nine months ended") or, failing that, a title that prints one, fixes it. A
+ * column printing neither is as long as the months from the financial year-end to its date (an
+ * annual filing's, 12). A title that says "year ended" over columns that end nine months into the
+ * year is not a 12-month statement, whatever the title says.
+ */
+function lengthProblem(table: StatementTable, column: StatementColumn, period: PeriodContext): string | null {
+  if (column.months === null || !column.periodEnd) return null;
+  const own = periodPhrases(column.header);
+  const printed = own.size > 0 ? (own.size === 1 ? [...own][0]! : null) : titlePeriodLength(table.title);
+  if (printed !== null && printed !== column.months) return `the columns are labelled ${column.months} months but the heading prints ${printed}`;
+  if (own.size > 0) return null;
+  const sinceYearEnd = period.yearEnd ? monthsSince(period.yearEnd, column.periodEnd.slice(4)) : period.annual ? 12 : null;
+  return sinceYearEnd !== null && sinceYearEnd !== column.months
+    ? `the columns are labelled ${column.months} months, but ${column.periodEnd} is ${sinceYearEnd} months into the financial year${period.yearEnd ? '' : ' of an annual filing'}`
+    : null;
 }
 
 /** The month-end `months` away from a month-end date ("2025-06-30", -12 gives "2024-06-30"). */

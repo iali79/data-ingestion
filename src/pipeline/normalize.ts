@@ -704,11 +704,7 @@ export function describeColumns(
   const titleDate = monthDay(title);
   const titlePhrase = PERIOD_PHRASE.exec(title);
   const titleMonths = titlePhrase && /year\s+ended/iu.test(titlePhrase[0]) && !/quarter|months|half/iu.test(title) ? 12 : null;
-  // A title's "quarter" names the filing's quarter, not a length: a cash flow "for the third
-  // quarter ended September 30" covers nine months. Only the first quarter is three months
-  // whichever statement prints it.
-  const titleLengths = periodPhrases(title.replace(/\b(?:(first|1st)\s+)?quarter\b/giu, (_whole, first?: string) => (first ? 'three months' : ' ')));
-  const titleLength = titleLengths.size === 1 ? [...titleLengths][0]! : null;
+  const titleLength = titlePeriodLength(title);
   // C9: when any header prints its own period phrase, the others' lengths are not guessed from
   // the title or the year-end: a half-year filing that also prints the quarter would otherwise
   // date the quarter's columns as six months.
@@ -764,8 +760,19 @@ export function describeColumns(
   return columns;
 }
 
+/**
+ * The one length a statement's title prints ("For the half year ended" 6), or null when it prints
+ * none or several. A title's "quarter" names the filing's quarter, not a length: a cash flow "for
+ * the third quarter ended September 30" covers nine months. Only the first quarter is three months
+ * whichever statement prints it.
+ */
+export function titlePeriodLength(title: string): number | null {
+  const lengths = periodPhrases(title.replace(/\b(?:(first|1st)\s+)?quarter\b/giu, (_whole, first?: string) => (first ? 'three months' : ' ')));
+  return lengths.size === 1 ? [...lengths][0]! : null;
+}
+
 /** The period lengths a header's phrases name: "Nine months ended" {9}, "Year Ended Quarter" {12, 3}. */
-function periodPhrases(header: string): Set<number> {
+export function periodPhrases(header: string): Set<number> {
   return new Set([...header.matchAll(new RegExp(PERIOD_PHRASE.source, 'giu'))].map((match) => phraseMonths(match[0])));
 }
 

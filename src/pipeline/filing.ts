@@ -184,7 +184,10 @@ export function proveStatements(
   verified: Pick<Verified, 'tables' | 'values'>,
   unitHint?: number,
 ): ProofResult {
-  return proveFiling(verified.tables, verified.values, classification ? readProofTables(classification, pages, filing, analysis, verified.tables, unitHint) : []);
+  // The year-end the columns were dated with (buildStatements): the first balance sheet's, else the task's.
+  const balance = verified.tables.find((table) => table.statementType === 'balance_sheet');
+  const period = { annual: filing.annual ?? /^\d{4}$/u.test(filing.periodEnded ?? ''), yearEnd: (balance ? financialYearEnd(balance) : null) ?? filing.fiscalYearEnd ?? null };
+  return proveFiling(verified.tables, verified.values, classification ? readProofTables(classification, pages, filing, analysis, verified.tables, unitHint) : [], period);
 }
 
 /**

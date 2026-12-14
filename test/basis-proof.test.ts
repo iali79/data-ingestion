@@ -7,7 +7,7 @@ import { classifyPages } from '../src/pipeline/classify.js';
 import { comprehensiveIncome, equityRollForward, type ProofTable } from '../src/pipeline/equity.js';
 import { matchRows } from '../src/pipeline/labels.js';
 import { parseFigure, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
-import { proveFiling } from '../src/pipeline/proof.js';
+import { proveFiling, type PeriodContext } from '../src/pipeline/proof.js';
 import { confirmTotals, valuesFromMatches } from '../src/pipeline/validate.js';
 
 type Basis = 'consolidated' | 'unconsolidated' | 'unknown';
@@ -81,8 +81,8 @@ const set = (basis: Basis, signals: BasisSignal[], overrides: { cash?: string[];
   table('cash_flow', basis, cashRows(overrides.end), signals),
 ];
 
-const prove = (tables: StatementTable[], proofs: ProofTable[] = []) => {
-  const result = proveFiling(tables, valuesOf(tables), proofs);
+const prove = (tables: StatementTable[], proofs: ProofTable[] = [], period?: PeriodContext) => {
+  const result = proveFiling(tables, valuesOf(tables), proofs, period);
   return { ...result, kept: new Set(result.values.map((value) => `${value.statement}|${value.basis}`)), reasons: result.unproven.map((item) => `${item.statement}|${item.basis}: ${item.reason}`) };
 };
 
@@ -273,6 +273,43 @@ describe('the layouts banks print (BA5)', () => {
   it("proves a bank cash flow from its own opening, movement and closing cash, whose wording matches no balance sheet cash line", () => {
     expect(prove([table('cash_flow', 'unconsolidated', bankCash(), signals)]).unproven).toEqual([]);
     expect(prove([table('cash_flow', 'unconsolidated', bankCash(['500', '400'], ['90', '50']), signals)]).reasons.join()).toMatch(/cash_flow\|unconsolidated: BA5 2025-06-30: .*evaluated and failed/u);
+  });
+});
+
+describe('the length of the period (BA7)', () => {
+  const signals = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
+  const titled = (title: string, months = 12) => {
+    const [balance, income, cash] = set('unconsolidated', signals);
+    const retitle = (item: StatementTable): StatementTable => ({ ...item, title, columns: item.columns.map((column) => ({ ...column, months })) });
+    return [balance!, retitle(income!), retitle(cash!)];
+  };
+
+  it('withholds income and cash flow labelled 12 months when their date is six months into a December year', () => {
+    // June 30 is 6 months after a -12-31 year-end; "year ended" in the title does not make it 12.
+    const result = prove(titled('Statement of Cash Flows for the year ended June 30, 2025'), [], { annual: false, yearEnd: '-12-31' });
+    expect(result.reasons.join('\n')).toMatch(/income\|unconsolidated: BA7 2025-06-30: the columns are labelled 12 months, but 2025-06-30 is 6 months into the financial year/u);
+    expect(result.reasons.join('\n')).toMatch(/cash_flow\|unconsolidated: BA7 2024-06-30/u);
+    expect([...result.kept]).toEqual(['balance|unconsolidated']);
+  });
+
+  it('publishes the same statements when the year ends in June', () => {
+    expect(prove(titled('Statement of Cash Flows for the year ended June 30, 2025'), [], { annual: false, yearEnd: '-06-30' }).unproven).toEqual([]);
+  });
+
+  it('withholds columns labelled 12 months under a heading that prints nine', () => {
+    const result = prove(titled('Statement of Profit or Loss for the nine months ended June 30, 2025'), [], { annual: false, yearEnd: '-09-30' });
+    expect(result.reasons.join('\n')).toMatch(/income\|unconsolidated: BA7 2025-06-30: the columns are labelled 12 months but the heading prints 9/u);
+  });
+
+  it('holds an annual filing to 12 months when no year-end is known', () => {
+    expect(prove(titled('Statement of Profit or Loss', 9), [], { annual: true, yearEnd: null }).reasons.join('\n')).toMatch(/BA7 2025-06-30: .*is 12 months into the financial year of an annual filing/u);
+    expect(prove(titled('Statement of Profit or Loss', 12), [], { annual: true, yearEnd: null }).unproven).toEqual([]);
+  });
+
+  it('leaves a column that prints its own length to its header', () => {
+    const [balance, income, cash] = titled('Statement of Profit or Loss for the year ended June 30, 2025');
+    const quarter = (item: StatementTable): StatementTable => ({ ...item, columns: item.columns.map((column) => ({ ...column, header: `Quarter ended ${column.header}`, months: 3 })) });
+    expect(prove([balance!, quarter(income!), quarter(cash!)], [], { annual: false, yearEnd: '-12-31' }).reasons.filter((reason) => /BA7/u.test(reason))).toEqual([]);
   });
 });
 
