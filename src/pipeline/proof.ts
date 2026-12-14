@@ -181,19 +181,26 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
 
   // BA5: each period of the statement closes on itself. Judged per period column: the identity is
   // a property of one date, and a proven column stands independently of an unproven neighbour.
+  // A balance sheet closes by B1 or B5, or in the net-assets layout banks print by B6 and B7 both.
   const unprovenColumns = new Set<string>();
   const unproven: Unproven[] = [];
   for (const [index, table] of tables.entries()) {
     const kind = KIND[table.statementType];
     if (kind === 'income' || isWithheld(kind, table.basis)) continue;
-    const rule = kind === 'balance' ? /^(?:B1|B5)$/u : /^(?:F4|F5|X4)$/u;
     const columns = [...new Set(setOf(kind, table.basis).filter((value) => value.cell?.table === index).map((value) => value.cell!.column))];
     for (const column of columns) {
-      const closes = constraints.some((constraint) => rule.test(constraint.rule) && constraint.terms.some((term) => term.cell.table === index && term.cell.column === column) && holds(tables, constraint) === true);
+      const touching = (rule: RegExp) => constraints.filter((constraint) => rule.test(constraint.rule) && constraint.terms.some((term) => term.cell.table === index && term.cell.column === column)).map((constraint) => holds(tables, constraint));
+      const [primary, bankSides] = kind === 'balance' ? [touching(/^(?:B1|B5)$/u), [touching(/^B6$/u), touching(/^B7$/u)]] : [touching(/^(?:F4|F5|X4)$/u), []];
+      const closes = primary.includes(true) || (bankSides.length > 0 && bankSides.every((side) => side.includes(true)));
       if (closes) continue;
       unprovenColumns.add(`${index}:${column}`);
       const period = table.columns.find((item) => item.index === column);
-      unproven.push({ statement: kind, basis: table.basis, reason: `BA5 ${period?.periodEnd ?? `column ${column + 1}`}: ${kind === 'balance' ? 'total assets are not proven equal to equity and liabilities (B1, B5)' : 'closing cash is not proven (F4, F5 and X4 all fail or cannot be evaluated)'}` });
+      const at = period?.periodEnd ?? `column ${column + 1}`;
+      const results = [...primary, ...bankSides.flat()];
+      const what = kind === 'balance' ? 'total assets are not proven equal to equity and liabilities (B1, B5; B6, B7 for net assets)' : 'closing cash is not proven (F4, F5, X4)';
+      // Never evaluated (no total or cash line was read for it) is a different finding from evaluated and failed.
+      const why = results.includes(false) ? 'an identity was evaluated and failed' : results.includes(true) ? 'only part of the identity could be evaluated' : "no identity could be evaluated: the statement's totals or cash lines were not read";
+      unproven.push({ statement: kind, basis: table.basis, reason: `BA5 ${at}: ${what}; ${why}` });
     }
   }
 

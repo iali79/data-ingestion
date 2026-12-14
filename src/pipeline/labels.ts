@@ -43,6 +43,14 @@ export interface Match {
 
 const rule = (item: string, label: RegExp, extra: Omit<LabelRule, 'item' | 'label'> = {}): LabelRule => ({ item, label, ...extra });
 
+/**
+ * "Net cash flow (used in) / generated from operating activities" and the wordings around it: the
+ * verb group may name one direction or two, with or without brackets, and "from" may follow
+ * either. "Net cash used in other operating activities" is a sub-line and does not match.
+ */
+const FLOW_VERB = String.raw`\(?(?:generated|used in|from|inflow from|outflow from)\)?(?: from)?`;
+const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp => new RegExp(String.raw`^(?:net|total) cash (?:flows? )?${FLOW_VERB}(?: ?/ ?${FLOW_VERB})? ${section} activities$`, 'u');
+
 const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?`;
 
 export const LABEL_RULES: Record<Statement, LabelRule[]> = {
@@ -119,18 +127,18 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('income_tax_paid', /^(?:income )?tax(?:es|ation)? paid$/u, { section: 'operating' }),
     rule('finance_cost_paid', /^(?:finance costs?|financial charges|mark[- ]?up|interest)(?: on borrowings)? paid$/u, { section: 'operating' }),
     rule('cf_interest_income', /^(?:interest|mark[- ]?up|profit|return) (?:income )?received(?: on (?:bank )?(?:deposits|balances|savings accounts?))?$/u, { section: 'operating' }),
-    rule('cash_from_operations', /^net cash (?:generated from|\(used in\) \/ generated from|generated from \/ \(used in\)|used in|from|inflow from|outflow from)(?: \/ \(used in\))? operating activities$/u),
+    rule('cash_from_operations', sectionTotal('operating')),
     rule('capital_expenditure', /^(?:fixed )?capital expenditure(?: incurred)?$|^(?:purchase|acquisition|additions?) (?:of|to) (?:property,? plant (?:and|&) equipment|fixed assets|operating fixed assets)$/u, { section: 'investing' }),
     rule('sale_of_assets', /^(?:sale )?proceeds from (?:the )?(?:sale|disposal) of (?:property,? plant (?:and|&) equipment|fixed assets|operating fixed assets?)$|^sale proceeds (?:of|from) (?:(?:the )?(?:sale|disposal) of )?(?:property,? plant (?:and|&) equipment|fixed assets|operating fixed assets?)$/u, { section: 'investing' }),
     rule('purchase_of_investments', /^(?:investments? made|purchase of (?:short[- ]term )?investments?)$/u, { section: 'investing' }),
     rule('sale_of_investments', /^(?:proceeds from )?(?:sale|disposal|redemption|encashment|maturity) of (?:short[- ]term )?investments?$/u, { section: 'investing' }),
-    rule('cash_from_investing', /^net cash (?:generated from|\(used in\) \/ generated from|generated from \/ \(used in\)|used in|from|inflow from|outflow from)(?: \/ \(used in\))? investing activities$/u),
+    rule('cash_from_investing', sectionTotal('investing')),
     rule('dividends_paid', /^dividends? paid(?: to (?:the )?(?:ordinary )?shareholders)?$/u, { section: 'financing' }),
     rule('lease_payments', /^(?:repayment of )?(?:principal portion of )?lease (?:liabilit(?:y|ies)|rentals?|payments?)(?: paid)?$|^payments? (?:of|against) lease liabilit/u, { section: 'financing' }),
     rule('debt_repaid', /^repayments? of (?:(?:principal portion(?: of)? )?long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)/u, { section: 'financing', not: /lease/u }),
     rule('debt_issued', /^(?:proceeds from |long[- ]term )?(?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?) (?:obtained|received|availed|drawn)$|^proceeds from (?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)$/u, { section: 'financing' }),
-    rule('cash_from_financing', /^net cash (?:generated from|\(used in\) \/ generated from|generated from \/ \(used in\)|used in|from|inflow from|outflow from)(?: \/ \(used in\))? financing activities$/u),
-    rule('net_change_in_cash', /^net (?:\(?(?:increase|decrease)\)?(?: \/ \(?(?:increase|decrease)\)?)?|change) in cash and cash equivalents$/u),
+    rule('cash_from_financing', sectionTotal('financing')),
+    rule('net_change_in_cash', /^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:increase|decrease)\)?)?|change) in cash and cash equivalents(?: during the (?:year|period))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u),
     rule('fx_adjustments', /^(?:net )?(?:foreign )?exchange (?:differences?|gain|loss)(?: on cash and cash equivalents)?$|^effects? of exchange rate changes|^exchange differences on translation of foreign operations$/u, { outside: true }),
     rule('cash_at_beginning', /^cash and cash equivalents at (?:the )?beginning(?: of the(?: (?:year|period))?)?$|^opening cash and cash equivalents$/u),
     rule('cash_at_end', /^cash and cash equivalents at (?:the )?end(?: of the(?: (?:year|period))?)?$|^closing cash and cash equivalents$/u),

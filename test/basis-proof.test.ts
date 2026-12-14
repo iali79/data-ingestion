@@ -224,6 +224,58 @@ describe('closing arithmetic (BA5)', () => {
   });
 });
 
+describe('the layouts banks print (BA5)', () => {
+  const signals = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
+  /** Assets 1,000 - liabilities 750 = net assets 250 = capital 100 + reserves 60 + profit 90; 2024: 800 - 600 = 200 = 100 + 50 + 50. Totals carry no caption. */
+  const bankRows = (netAssets = ['250', '200']) => [
+    row('a1', 'Advances', ['600', '500'], ['ASSETS']),
+    row('a2', 'Intangible assets', ['100', '90']),
+    row('a3', 'Other assets', ['300', '210']),
+    row('a4', '', ['1,000', '800']),
+    row('l1', 'Borrowings', ['400', '350'], ['LIABILITIES']),
+    row('l2', 'Deposits and other accounts', ['350', '250']),
+    row('l3', '', ['750', '600']),
+    row('n1', 'NET ASSETS', netAssets),
+    row('e1', 'Share capital', ['100', '100'], ['REPRESENTED BY']),
+    row('e2', 'Reserves', ['60', '50']),
+    row('e3', 'Unappropriated profit', ['90', '50']),
+    row('e4', '', ['250', '200']),
+  ];
+
+  it('publishes a net-assets balance sheet whose assets less liabilities equal net assets and equity', () => {
+    const result = prove([table('balance_sheet', 'unconsolidated', bankRows(), signals)]);
+    expect(result.unproven).toEqual([]);
+    expect([...new Set(result.values.map((value) => value.periodEnd))].sort()).toEqual(['2024-06-30', '2025-06-30']);
+  });
+
+  it('withholds the period whose net assets disagree with assets less liabilities, and keeps the other', () => {
+    const result = prove([table('balance_sheet', 'unconsolidated', bankRows(['260', '200']), signals)]);
+    expect(result.reasons.join()).toMatch(/balance\|unconsolidated: BA5 2025-06-30: .*an identity was evaluated and failed/u);
+    expect([...new Set(result.values.map((value) => value.periodEnd))]).toEqual(['2024-06-30']);
+  });
+
+  it('says so when no identity could be evaluated, apart from one that failed', () => {
+    const noTotals = bankRows().filter((item) => !['a4', 'l3', 'n1', 'e4'].includes(item.id));
+    expect(prove([table('balance_sheet', 'unconsolidated', noTotals, signals)]).reasons.join()).toMatch(/BA5 2025-06-30: .*no identity could be evaluated/u);
+    expect(prove([table('balance_sheet', 'unconsolidated', balanceRows(['500', '400'], ['1,250', '1,000']), signals)]).reasons.join()).toMatch(/BA5 2025-06-30: .*evaluated and failed/u);
+  });
+
+  /** 300 - 150 - 50 = 100; 80 - 60 + 30 = 50; 400 + 100 = 500; 350 + 50 = 400. */
+  const bankCash = (end = ['500', '400'], change = ['100', '50']) => [
+    row('c0', 'Net cash flow generated from / (used in) operating activities', ['300', '80']),
+    row('c1', 'Net cash flow (used in) / generated from investing activities', ['(150)', '(60)']),
+    row('c2', 'Net cash flow used in financing activities', ['(50)', '30']),
+    row('c3', 'Increase / (decrease) in cash and cash equivalents', change),
+    row('c4', 'Cash and cash equivalents at beginning of the period', ['400', '350']),
+    row('c5', 'Cash and cash equivalents at end of the period', end),
+  ];
+
+  it("proves a bank cash flow from its own opening, movement and closing cash, whose wording matches no balance sheet cash line", () => {
+    expect(prove([table('cash_flow', 'unconsolidated', bankCash(), signals)]).unproven).toEqual([]);
+    expect(prove([table('cash_flow', 'unconsolidated', bankCash(['500', '400'], ['90', '50']), signals)]).reasons.join()).toMatch(/cash_flow\|unconsolidated: BA5 2025-06-30: .*evaluated and failed/u);
+  });
+});
+
 describe('proof statements (BA4)', () => {
   const signals = [TITLE('unconsolidated'), FOOTER('unconsolidated')];
   /** Columns: share capital, unappropriated profit, total. 550 + 350 - 200 = 700. */

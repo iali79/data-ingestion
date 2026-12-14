@@ -50,6 +50,7 @@ export function buildConstraints(tables: StatementTable[], values: ReportedValue
   const constraints = [
     ...tables.flatMap((table, index) => tableSums(context, table, index)),
     ...identities(context),
+    ...netAssetsLayout(context),
     ...ties(context),
   ];
   // A cell is addressed by its row id, so a row whose id is not unique in its table cannot be
@@ -631,6 +632,58 @@ function identities(context: Context): Constraint[] {
         const terms = [t('cash_at_beginning', 1), t('net_change_in_cash', 1), ...(group.has('fx_adjustments') ? [t('fx_adjustments', 1)] : []), t('cash_at_end', -1)];
         constraints.push(constraint('F5', `F5 ${period}`, 'opening cash + net change (+ exchange differences) = closing cash', terms, { advisory: loose(items, 'cash_at_end') }));
       }
+    }
+  }
+  return constraints;
+}
+
+const NET_ASSETS_LABEL = /^net assets$/u;
+
+/**
+ * B6 and B7, the net-assets layout banks print: assets, liabilities, a "NET ASSETS" line, then the
+ * equity that makes it up, with the three totals uncaptioned. No "total assets" or "total equity"
+ * item is read, so B1 and B5 have nothing to compare; the totals are found as the table's own A1
+ * sums instead: the last sum above "NET ASSETS" is the liabilities, the last sum above the first
+ * liability row is the assets, and the last sum below is the equity.
+ *   B6  assets - liabilities = net assets
+ *   B7  net assets = equity
+ * Advisory unless every figure above each total, and between net assets and the equity total, is
+ * one of the rows that total adds up.
+ */
+function netAssetsLayout(context: Context): Constraint[] {
+  const constraints: Constraint[] = [];
+  for (const [index, table] of context.tables.entries()) {
+    if (table.statementType !== 'balance_sheet') continue;
+    const net = table.rows.findIndex((row) => NET_ASSETS_LABEL.test(normalizeLabel(row.label)));
+    if (net < 0) continue;
+    const isSum = (row: number) => context.sums.has(`${index}:${table.rows[row]!.id}`);
+    const lastSumBefore = (limit: number) => {
+      for (let row = limit - 1; row >= 0; row--) if (isSum(row)) return row;
+      return -1;
+    };
+    const liabilities = lastSumBefore(net);
+    const firstLiability = liabilities < 0 ? -1 : Math.min(...context.sums.get(`${index}:${table.rows[liabilities]!.id}`)!.map((id) => table.rows.findIndex((row) => row.id === id)));
+    const assets = firstLiability < 0 ? -1 : lastSumBefore(firstLiability);
+    let equity = -1;
+    for (let row = table.rows.length - 1; row > net; row--) {
+      if (isSum(row)) {
+        equity = row;
+        break;
+      }
+    }
+    if (assets < 0 || liabilities < 0 || equity < 0) continue;
+    for (const column of table.columns.filter((item) => item.kept)) {
+      const cell = (row: number): CellRef => ({ table: index, row: table.rows[row]!.id, column: column.index });
+      const printed = [assets, liabilities, net, equity].every((row) => isPrinted(table.rows[row]!, column.index) && hasValue(table.rows[row]!, column.index));
+      if (!printed) continue;
+      const slice = (from: number, to: number) => table.rows.slice(from, to);
+      const assetsClosed = accountsFor(context, index, [cell(assets)], slice(0, assets), column.index);
+      const liabilitiesClosed = accountsFor(context, index, [cell(liabilities)], slice(assets + 1, liabilities), column.index);
+      const equityClosed = accountsFor(context, index, [cell(equity)], slice(net + 1, equity), column.index);
+      const term = (row: number, sign: 1 | -1): Term => ({ cell: cell(row), sign, scale: table.unitScale });
+      const id = `t${index} c${column.index}`;
+      constraints.push(constraint('B6', `B6 ${id}`, 'assets - liabilities = net assets', [term(assets, 1), term(liabilities, -1), term(net, -1)], { advisory: !(assetsClosed && liabilitiesClosed) }));
+      constraints.push(constraint('B7', `B7 ${id}`, 'net assets = equity', [term(net, 1), term(equity, -1)], { advisory: !equityClosed }));
     }
   }
   return constraints;
