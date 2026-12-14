@@ -160,6 +160,8 @@ export async function readUnreadablePages(pdf: string, analysis: DocumentAnalysi
 
 /** Words of four letters or more a strip must read before its page is taken to be upright. */
 const READABLE_WORDS = 6;
+/** Pages per filing for which all turns are tried when Tesseract's orientation check is unsure. */
+const MAX_TURN_TRIES = 12;
 
 /** How many words of an OCRed strip look like words; a page scanned sideways reads as noise. */
 export function readableWords(text: string): number {
@@ -175,15 +177,22 @@ async function straightenPages(pdf: string, pages: PageAnalysis[]): Promise<void
   const dir = await mkdtemp(path.join(tmpdir(), 'orient-'));
   try {
     const queue = pages.filter((page) => readableWords(page.text) < READABLE_WORDS);
+    let tries = MAX_TURN_TRIES;
     const lanes = Math.max(1, Math.min(availableParallelism(), queue.length));
     await Promise.all(
       Array.from({ length: lanes }, async () => {
         for (let page = queue.shift(); page; page = queue.shift()) {
-          const turn = await detectRotation(pdf, page.pageNumber, path.join(dir, `o${page.pageNumber}`));
-          if (!turn) continue;
-          const trial: PageAnalysis = { ...page, rotation: turn, text: page.overlay };
-          await ocrPages(pdf, [trial], 'strip');
-          if (readableWords(trial.text) > readableWords(page.text)) Object.assign(page, { rotation: turn, text: trial.text, textSource: trial.textSource });
+          const sure = await detectRotation(pdf, page.pageNumber, path.join(dir, `o${page.pageNumber}`));
+          // Tesseract cannot always tell (a low-resolution scan has too few characters): then each turn is
+          // tried, within a bound, and one is taken only if its strip reads as a page (rule P7).
+          const turns: Rotation[] = sure ? [sure] : tries-- > 0 ? [90, 270, 180] : [];
+          let best: { turn: Rotation; trial: PageAnalysis } | null = null;
+          for (const turn of turns) {
+            const trial: PageAnalysis = { ...page, rotation: turn, text: page.overlay };
+            await ocrPages(pdf, [trial], 'strip');
+            if (readableWords(trial.text) > (best ? readableWords(best.trial.text) : readableWords(page.text))) best = { turn, trial };
+          }
+          if (best && (sure || readableWords(best.trial.text) >= READABLE_WORDS)) Object.assign(page, { rotation: best.turn, text: best.trial.text, textSource: best.trial.textSource });
         }
       }),
     );
