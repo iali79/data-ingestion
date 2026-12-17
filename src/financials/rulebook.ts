@@ -77,6 +77,7 @@ export const RULES: Rule[] = [
   { id: 'I3', stage: 'validate', text: 'Profit attributable to owners + to non-controlling interest = profit after tax.', enforced: 'constraints.ts.' },
   { id: 'I4', stage: 'validate', text: 'Levies: profit before levies and income tax - levies = profit before income tax (levies above profit before tax), or profit before tax - levies - taxation = profit after tax (levies below it). Only when every row between is a levy line.', enforced: 'constraints.ts.' },
   { id: 'I5', stage: 'validate', text: 'Gross profit - distribution - administrative - other operating expenses + other income = operating profit, only when those are exactly the rows printed between the two.', enforced: 'constraints.ts.' },
+  { id: 'I6', stage: 'validate', text: 'Interest income - finance cost = net interest income (a bank’s mark-up earned less mark-up expensed).', enforced: 'constraints.ts; on failure all three are dropped.' },
   { id: 'B1', stage: 'validate', text: 'Total assets = total equity + total liabilities.', enforced: 'constraints.ts.' },
   { id: 'B2', stage: 'validate', text: 'Current + non-current liabilities = total liabilities.', enforced: 'constraints.ts.' },
   { id: 'B3', stage: 'validate', text: 'Equity attributable to owners + non-controlling interest = total equity.', enforced: 'constraints.ts.' },

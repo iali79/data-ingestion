@@ -516,7 +516,7 @@ function isHeaderOnly(raw: string): boolean {
 
 /** The tables of a page that belong to this statement: all of them, or on a shared page those under its title. */
 function tablesFor(statement: SelectedStatement, page: PageTables): PageTable[] {
-  const usable = page.tables.filter((table) => table.rows >= 3 && table.cols >= 2).flatMap(splitSideBySide);
+  const usable = page.tables.filter((table) => table.rows >= 3 && table.cols >= 2).map(undoubleCells).flatMap(splitSideBySide);
   if (!statement.columns || usable.length <= 1) return usable;
   // Side by side: the statement's share of the page width, from the layout-text columns.
   const [start, end] = statement.columns;
@@ -526,6 +526,29 @@ function tablesFor(statement: SelectedStatement, page: PageTables): PageTable[] 
     const centre = (table.bbox[0] + table.bbox[2]) / 2;
     return centre >= left && centre <= right;
   });
+}
+
+/** A cell's text printed twice in a row: "Profit before taxation Profit before taxation", "(965,823) (965,823)". */
+function repeatedHalf(text: string): string | null {
+  const words = clean(text).split(' ');
+  if (words.length < 2 || words.length % 2 !== 0) return null;
+  const half = words.length / 2;
+  return words.slice(0, half).join(' ') === words.slice(half).join(' ') ? words.slice(0, half).join(' ') : null;
+}
+
+/**
+ * Some filings' text layer holds every glyph twice, and Docling then reads each cell as its text
+ * twice. Such a cell is collapsed only when the whole table does it, captions included: a caption
+ * never repeats itself, whereas two figures that happen to be equal ("- -", two columns fused into
+ * one cell) are a real reading that splitFusedRows handles.
+ */
+export function undoubleCells(table: PageTable): PageTable {
+  const filled = table.cells.filter((cell) => clean(cell.text) !== '');
+  const doubled = filled.filter((cell) => repeatedHalf(cell.text) !== null);
+  const captions = doubled.filter((cell) => /[a-z]{3}/iu.test(cell.text));
+  const allCaptions = filled.filter((cell) => /[a-z]{3}/iu.test(cell.text));
+  if (filled.length < 6 || captions.length < 3 || captions.length < allCaptions.length * 0.9 || doubled.length < filled.length * 0.8) return table;
+  return { ...table, cells: table.cells.map((cell) => { const once = repeatedHalf(cell.text); return once === null ? cell : { ...cell, text: once }; }) };
 }
 
 /**
@@ -870,7 +893,9 @@ function columnProblem(periodEnd: string, months: number | null, kind: Statement
  * positive is printed with one. The typographic minus sign (U+2212) is a minus. Anything else
  * unreadable is null -- a figure is never guessed.
  */
-export function parseFigure(raw: string): number | null {
+export function parseFigure(input: string): number | null {
+  // A unit header the table model glued to the first body figure: "51.33 -------------- (Rupees)".
+  const raw = input.replace(/(?<=\d\)?)\s+[-–—_]{3,}.*$/u, '');
   if (fusedFigures(raw)) return null;
   let text = raw.replace(/\s+/gu, '').replace(/−/gu, '-').replace(/^[|\[\]'‘’"“”_=—§]+(?=[\d(])/u, '').replace(/[|\[\]'‘’"“”_*†‡]+$/u, '').replace(/[.,:]+$/u, '');
   if (DASH.test(text) || /^nil$/iu.test(text)) return 0;

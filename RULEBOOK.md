@@ -62,6 +62,7 @@ dropped it. Generated from `src/financials/rulebook.ts` (`npm run docs`); edit t
 | I3 | validate | Profit attributable to owners + to non-controlling interest = profit after tax. | constraints.ts. |
 | I4 | validate | Levies: profit before levies and income tax - levies = profit before income tax (levies above profit before tax), or profit before tax - levies - taxation = profit after tax (levies below it). Only when every row between is a levy line. | constraints.ts. |
 | I5 | validate | Gross profit - distribution - administrative - other operating expenses + other income = operating profit, only when those are exactly the rows printed between the two. | constraints.ts. |
+| I6 | validate | Interest income - finance cost = net interest income (a bank’s mark-up earned less mark-up expensed). | constraints.ts; on failure all three are dropped. |
 | B1 | validate | Total assets = total equity + total liabilities. | constraints.ts. |
 | B2 | validate | Current + non-current liabilities = total liabilities. | constraints.ts. |
 | B3 | validate | Equity attributable to owners + non-controlling interest = total equity. | constraints.ts. |

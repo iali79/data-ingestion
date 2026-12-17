@@ -20,7 +20,7 @@ import { MAX_RUN, TOTAL_LABEL } from './validate.js';
  *    of the table, so a total with one misread component fails in that column while the
  *    comparative holds. A total under a balance-sheet heading whose rows no column adds up is
  *    emitted from the heading alone, as advisory.
- * 2. Identities per period (I1-I5, B1-B5, F4-F5) over the cells the delivered items were read
+ * 2. Identities per period (I1-I6, B1-B5, F4-F5) over the cells the delivered items were read
  *    from. An identity is a proof only when the table prints nothing else among its rows (assets
  *    held for sale below current assets, a discontinued operation below profit before tax, cash
  *    acquired on an amalgamation among the cash lines); otherwise it is advisory.
@@ -541,6 +541,10 @@ function identities(context: Context): Constraint[] {
       if (all('revenue', 'cost_of_sales', 'gross_profit')) {
         const items = ['revenue', 'cost_of_sales', 'gross_profit'];
         constraints.push(constraint('I1', `I1 ${period}`, 'revenue - cost of sales = gross profit', [t('revenue', 1), t('cost_of_sales', -1), t('gross_profit', -1)], { advisory: loose(items, 'gross_profit') }));
+      }
+      // I6: a bank's mark-up earned less mark-up expensed is its net mark-up income, by definition.
+      if (all('interest_income', 'finance_cost', 'net_interest_income')) {
+        constraints.push(constraint('I6', `I6 ${period}`, 'interest income - finance cost = net interest income', [t('interest_income', 1), t('finance_cost', -1), t('net_interest_income', -1)]));
       }
       if (all('profit_before_tax', 'taxation', 'profit_after_tax')) constraints.push(taxIdentity(context, group, period));
       // I4, levies above profit before tax: profit before levies - levies = profit before tax.

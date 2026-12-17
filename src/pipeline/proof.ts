@@ -209,7 +209,9 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
       if (kind === 'income') continue;
       const touching = (rule: RegExp) => constraints.filter((constraint) => rule.test(constraint.rule) && constraint.terms.some((term) => term.cell.table === index && term.cell.column === column)).map((constraint) => holds(tables, constraint));
       const [primary, bankSides] = kind === 'balance' ? [touching(/^(?:B1|B5)$/u), [touching(/^B6$/u), touching(/^B7$/u)]] : [touching(/^(?:F4|F5|X4)$/u), []];
-      const closes = primary.includes(true) || (bankSides.length > 0 && bankSides.every((side) => side.includes(true)));
+      // A net-assets line that disagrees with assets less liabilities is a misread even when the
+      // totals read from the same page agree with one another (B1).
+      const closes = (primary.includes(true) || (bankSides.length > 0 && bankSides.every((side) => side.includes(true)))) && !bankSides.some((side) => side.includes(false));
       if (closes) continue;
       unprovenColumns.add(`${index}:${column}`);
       const period = table.columns.find((item) => item.index === column);

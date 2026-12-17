@@ -15,7 +15,7 @@ import type { StatementRow, StatementTable } from './normalize.js';
  *    activities" sums its section. For every total row and every column, the rows directly above it
  *    are added up; when they equal the printed total exactly (to rounding), the total and each row
  *    in the sum are confirmed, and the same run is checked in the other columns.
- * 2. Accounting identities per period (I1-I5, B1-B5, F4-F5, E1). Values in a failed identity are
+ * 2. Accounting identities per period (I1-I6, B1-B5, F4-F5, E1). Values in a failed identity are
  *    dropped: null beats wrong.
  * 3. Ties between statements (X1, X3-X5).
  *
@@ -108,7 +108,7 @@ export function valuesFromMatches(kind: Statement, table: StatementTable, matche
         basis: table.basis,
         value,
         page: row.page,
-        text: evidence(row),
+        text: evidence(row, found.find((match) => match.row.id === row.id)?.rule),
         cell: { table: tableIndex, row: row.id, column: column.index },
         ...(row.repaired?.[column.index] ? { repaired: row.repaired[column.index]! } : {}),
         ...(by ? { checks: [by] } : {}),
@@ -119,8 +119,10 @@ export function valuesFromMatches(kind: Statement, table: StatementTable, matche
 }
 
 /** The printed row as evidence: its label and figures, as on the page. */
-function evidence(row: StatementRow): string {
-  return [row.label || '(total)', row.note ?? '', ...row.cells].filter((part) => part !== '').join(' | ').slice(0, 300);
+function evidence(row: StatementRow, rule?: string): string {
+  // "discontinued" in the evidence tells derive.ts this profit is not the continuing operations' alone.
+  const uncaptioned = rule?.includes('discontinued') ? '(total of continuing and discontinued profit)' : '(total)';
+  return [row.label || uncaptioned, row.note ?? '', ...row.cells].filter((part) => part !== '').join(' | ').slice(0, 300);
 }
 
 /**

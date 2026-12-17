@@ -260,7 +260,7 @@ function layoutText(analysis: DocumentAnalysis | null): (page: number) => string
 /**
  * Stage 6 over a filing's statement tables, from the built tables onward: label rules (R1-R5),
  * table arithmetic (A1), reported values with the printed cell each came from, then every relation
- * of constraints.ts and the delivery rule (I1-I5, B1-B5, F4-F5, X1-X5, E1, V6) on the deduplicated
+ * of constraints.ts and the delivery rule (I1-I6, B1-B5, F4-F5, X1-X5, E1, V6) on the deduplicated
  * values. Pure: it reads only the tables, and records every removal in
  * `drops`. Production (`extractFilingFinancials`) and the offline replay (`replay.ts`, which feeds
  * it the `statements.json` tables a run saved) call this one function, so a figure the replay

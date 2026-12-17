@@ -16,7 +16,16 @@ import type { StatementRow } from './normalize.js';
  */
 export type Side = 'assets' | 'claims';
 export type Section = 'operating' | 'investing' | 'financing';
-export type Under = 'current_assets' | 'non_current_assets' | 'current_liabilities' | 'non_current_liabilities' | 'equity';
+export type Under =
+  | 'current_assets'
+  | 'non_current_assets'
+  | 'current_liabilities'
+  | 'non_current_liabilities'
+  | 'equity'
+  // A bank prints no current / non-current split: ASSETS, LIABILITIES, a NET ASSETS line, REPRESENTED BY.
+  | 'bank_assets'
+  | 'bank_liabilities'
+  | 'bank_equity';
 
 export interface LabelRule {
   item: string;
@@ -53,6 +62,14 @@ const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp 
 
 const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?`;
 
+/**
+ * How a bank names the price of money, alone or in the slashed form conventional and Islamic
+ * banks print: "mark-up", "mark-up / interest", "profit / return", "mark-up / return / interest".
+ */
+const SPREAD = String.raw`(?:mark[- ]?up|interest|return|profit)(?: ?/ ?(?:mark[- ]?up|interest|return|profit))*`;
+/** The Islamic-bank wording of the same pair of lines: financing income and the return paid on deposits. */
+const ISLAMIC_EARNED = String.raw`(?: on financings?,? investments?,? (?:and|&) placements)?`;
+
 export const LABEL_RULES: Record<Statement, LabelRule[]> = {
   income: [
     rule('cost_of_sales', /^(?:less:?\s*)?cost of (?:sales|revenue|goods sold|services)\b|^direct (?:costs?|expenses)$/u),
@@ -65,29 +82,31 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('other_operating_expenses', /^other (?:operating )?(?:expenses?|charges)$/u),
     rule('other_income', /^other (?:operating )?income(?: - net)?$/u),
     rule('operating_profit', new RegExp(String.raw`^operating ${PROFIT}$|^${PROFIT} from operations$`, 'u')),
-    rule('finance_cost', /^(?:finance|financial) (?:costs?|charges)(?: - net)?$|^mark[- ]?up (?:expense|on borrowings)|^interest expense|^mark[- ]?up ?\/ ?return ?\/ ?interest expensed$/u),
-    rule('interest_income', /^(?:finance|interest|mark[- ]?up) income$|^(?:profit|return|interest|mark[- ]?up) on (?:bank )?(?:deposits|balances|savings accounts?)$|^mark[- ]?up ?\/ ?return ?\/ ?interest earned$/u),
+    rule('finance_cost', new RegExp(String.raw`^(?:finance|financial) (?:costs?|charges)(?: - net)?$|^mark[- ]?up (?:expense|on borrowings)|^interest expense|^${SPREAD} expensed$|^return on deposits and other dues expensed$`, 'u')),
+    rule('net_interest_income', new RegExp(String.raw`^net ${SPREAD} income$|^net spread earned$`, 'u')),
+    rule('interest_income', new RegExp(String.raw`^(?:finance|interest|mark[- ]?up) income$|^(?:profit|return|interest|mark[- ]?up) on (?:bank )?(?:deposits|balances|savings accounts?)$|^${SPREAD} earned${ISLAMIC_EARNED}$`, 'u')),
+    rule('operating_expenses', /^total non[- ]?mark[- ]?up ?(?:\/ ?interest )?expenses$/u),
     rule('levies', /^(?:levy|levies)\b|^(?:minimum|final) tax(?:es| differential)?(?: - net)?$/u, { not: /\b(?:before|after)\b/u }),
-    rule('profit_before_tax', new RegExp(String.raw`^${PROFIT} before (?:income )?tax(?:ation)?$`, 'u')),
+    rule('profit_before_tax', new RegExp(String.raw`^${PROFIT} before (?:income )?tax(?:ation)?(?: from continuing operations)?$`, 'u')),
     rule('taxation', /^(?:taxation|income tax(?: expense)?|tax(?:ation)? (?:expense|charge)|provision for taxation)(?: - net| for the (?:year|period))?(?: \(?(?:expense|charge)\)? ?\/ ?\(?credit\)?| \(?credit\)? ?\/ ?\(?(?:expense|charge)\)?)?$/u),
-    rule('profit_after_tax', new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?|for the (?:year|period))$`, 'u')),
+    rule('profit_after_tax', new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?(?: for the (?:year|period))?|for the (?:year|period))$`, 'u')),
     rule('net_income_to_owners', /^(?:equity holders|owners|shareholders) of the (?:parent|holding company|company)$/u),
     rule('net_income_to_minority', /^non[- ]?controlling interests?$/u),
     rule('eps_basic', new RegExp(String.raw`^(?:(?:basic|diluted)(?: and (?:basic|diluted))? )?${PROFIT} per share\b`, 'u')),
   ],
   balance: [
-    rule('right_of_use_assets', /^right[- ]of[- ]use assets?$/u, { side: 'assets' }),
+    rule('right_of_use_assets', /^right[- ]of[- ]use (?:of )?assets?$/u, { side: 'assets' }),
     rule('investment_property', /^investment propert(?:y|ies)$/u, { side: 'assets' }),
-    rule('net_ppe', /^(?:property,? plant (?:and|&) equipment|operating fixed assets|fixed assets - tangible)$/u, { side: 'assets' }),
+    rule('net_ppe', /^(?:property,? plant (?:and|&) equipment|property (?:and|&) equipment|operating fixed assets|fixed assets - tangible)$/u, { side: 'assets' }),
     rule('intangible_assets', /^intangible assets?$/u, { side: 'assets' }),
     rule('goodwill', /^goodwill$/u, { side: 'assets' }),
     rule('long_term_investments', /^(?:long[- ]term investments?|investments? in (?:subsidiar|associate|joint))/u, { side: 'assets' }),
     rule('long_term_loans_advances', /^long[- ]term (?:loans?|advances?)(?: and advances)?(?: to employees)?(?: - considered good)?$/u, { side: 'assets' }),
-    rule('deferred_tax_asset', /^deferred tax(?:ation)?(?: asset)?(?: - net)?$/u, { side: 'assets' }),
+    rule('deferred_tax_asset', /^deferred tax(?:ation)?(?: assets?)?(?: - net)?$/u, { side: 'assets' }),
     rule('stores_and_spares', /^stores(?:,? spares)?(?: (?:and|&) (?:spares|loose tools))?(?: and loose tools)?$/u, { side: 'assets' }),
     rule('total_inventory', /^(?:stock[- ]in[- ]trade|inventor(?:y|ies))(?: - net)?$/u, { side: 'assets' }),
     rule('net_receivables', /^trade (?:debts|receivables?)(?: - net| - considered good)?$/u, { side: 'assets' }),
-    rule('loans_and_advances', /^(?:loans and advances|advances)(?: - considered good)?$/u, { side: 'assets', under: 'current_assets' }),
+    rule('loans_and_advances', /^(?:(?:loans and )?advances|(?:islamic )?financings?(?: and related assets)?)(?: - (?:considered good|net(?: of provisions?)?))?$/u, { side: 'assets', under: 'current_assets' }),
     rule('deposits_and_prepayments', /^(?:trade )?deposits,? (?:and )?(?:short[- ]term )?prepayments$|^deposits and prepayments$/u, { side: 'assets' }),
     rule('other_receivables', /^other receivables?(?: - considered good)?$/u, { side: 'assets' }),
     rule('short_term_investments', /^short[- ]term investments?$/u, { side: 'assets' }),
@@ -152,6 +171,9 @@ const HEADING_TOTAL: Record<Under, string> = {
   current_liabilities: 'total_current_liabilities',
   non_current_liabilities: 'total_non_current_liabilities',
   equity: 'shareholders_equity',
+  bank_assets: 'total_assets',
+  bank_liabilities: 'total_liabilities',
+  bank_equity: 'total_equity',
 };
 
 /** A printed label in comparable form: lower case, OCR punctuation removed, spaces collapsed. */
@@ -180,8 +202,14 @@ export function placeRows(rows: StatementRow[]): Map<string, Placement> {
   let side: Side | undefined = hasClaims ? 'assets' : undefined;
   let section: Section | undefined;
   let under: Under | undefined;
+  // The bank layout is told by its NET ASSETS line; "ASSETS" alone as a heading means the whole
+  // asset side only there, since every other balance sheet follows it with a current / non-current one.
+  const bank = rows.some((row) => /^net assets$/u.test(normalizeLabel(row.label)));
   for (const row of rows) {
     for (const heading of row.headings.map(normalizeLabel)) {
+      if (bank && heading === 'assets') under = 'bank_assets';
+      else if (bank && heading === 'liabilities') under = 'bank_liabilities';
+      else if (bank && heading === 'represented by') under = 'bank_equity';
       if (/non[- ]?current assets/u.test(heading)) under = 'non_current_assets';
       else if (/current assets/u.test(heading)) under = 'current_assets';
       else if (/non[- ]?current liabilities/u.test(heading)) under = 'non_current_liabilities';
@@ -216,6 +244,8 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
   const unmatched: StatementRow[] = [];
   for (const [index, row] of rows.entries()) {
     const where = placed.get(row.id) ?? {};
+    // A bank's whole-side headings say nothing about current or non-current, so they place no rule.
+    const heading = where.under?.startsWith('bank_') ? undefined : where.under;
     const label = normalizeLabel(row.label);
     if (!label) {
       const total = uncaptionedTotal(kind, rows, index, placed);
@@ -228,7 +258,7 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
         !candidate.not?.test(label) &&
         (!candidate.side || !where.side || candidate.side === where.side) &&
         (!candidate.section || !where.section || candidate.section === where.section) &&
-        (!candidate.under || !where.under || candidate.under === where.under) &&
+        (!candidate.under || !heading || candidate.under === heading) &&
         (!candidate.outside || !where.section),
     );
     if (!found) {
@@ -289,12 +319,35 @@ function uncaptionedTotal(kind: Statement, rows: StatementRow[], index: number, 
     const above: StatementRow[] = [];
     for (let i = index - 1; i >= 0; i--) {
       const label = normalizeLabel(rows[i]!.label);
-      if (!/\btax/u.test(label) || /before|after/u.test(label)) break;
+      // "Movement in surplus ... - net of tax" in a comprehensive-income table is not income tax.
+      if (!/\btax/u.test(label) || /before|after|net of (?:deferred )?tax/u.test(label)) break;
       above.unshift(rows[i]!);
     }
     if (above.length >= 2) {
       return { item: 'taxation', rule: 'uncaptioned total of the tax lines above' };
     }
+    if (closesDiscontinued(rows, index)) return { item: 'profit_after_tax', rule: 'uncaptioned total of continuing and discontinued profit' };
   }
   return null;
+}
+
+/**
+ * An uncaptioned row under "profit after taxation from continuing operations" and "profit from
+ * discontinued operations" is the profit for the year, but only when it is their sum in every
+ * column it prints: a bank with a disposed subsidiary prints no caption on this line, and the
+ * continuing-operations line alone is not the year's profit in the comparative column.
+ */
+function closesDiscontinued(rows: StatementRow[], index: number): boolean {
+  const row = rows[index]!;
+  const discontinued = rows[index - 1];
+  const continuing = rows[index - 2];
+  if (!discontinued || !continuing) return false;
+  if (!/^(?:\(?profit|loss|income)\)?.*\bdiscontinued operations?\b/u.test(normalizeLabel(discontinued.label))) return false;
+  if (!/^(?:\(?profit|loss|income)\)?.*\bafter tax(?:ation)? from continuing operations$/u.test(normalizeLabel(continuing.label))) return false;
+  const printed = row.values.flatMap((value, column) => (value === null || value === undefined ? [] : [column]));
+  return printed.length > 0 && printed.every((column) => {
+    const a = continuing.values[column];
+    const b = discontinued.values[column];
+    return a !== null && a !== undefined && b !== null && b !== undefined && Math.abs(a + b - row.values[column]!) <= 1.5;
+  });
 }
