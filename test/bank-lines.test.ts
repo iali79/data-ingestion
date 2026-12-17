@@ -117,6 +117,7 @@ describe('bank line labels', () => {
   it('maps a bank\'s lease payment only when the caption is that line alone, not two lines the table model fused', () => {
     const financing = ['CASH FLOW FROM FINANCING ACTIVITIES'];
     expect(itemOf('cash_flow', 'Payment of lease liability against right-of-use assets', financing)).toBe('lease_payments');
+    expect(itemOf('cash_flow', 'Payment of lease liability including prepayments', financing)).toBe('lease_payments');
     // The second line is the repayment of subordinated debt; its figure must not become lease payments.
     expect(itemOf('cash_flow', 'Payment of lease liability against Payment of sub ordinated debt', financing)).toBeUndefined();
   });

@@ -153,7 +153,7 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('sale_of_investments', /^(?:proceeds from )?(?:sale|disposal|redemption|encashment|maturity) of (?:short[- ]term )?investments?$/u, { section: 'investing' }),
     rule('cash_from_investing', sectionTotal('investing')),
     rule('dividends_paid', /^dividends? paid(?: to (?:the )?(?:ordinary )?shareholders)?$/u, { section: 'financing' }),
-    rule('lease_payments', /^(?:repayment of )?(?:principal portion of )?lease (?:liabilit(?:y|ies)|rentals?|payments?)(?: paid)?$|^payments? (?:of|against) lease liabilit(?:y|ies)(?: against right[- ]of[- ]use assets)?(?: paid)?$/u, { section: 'financing' }),
+    rule('lease_payments', /^(?:repayment of )?(?:principal portion of )?lease (?:liabilit(?:y|ies)|rentals?|payments?)(?: paid)?$|^payments? (?:of|against) lease liabilit(?!.*\b(?:payments?|repayments?|proceeds|purchase|dividends?)\b)/u, { section: 'financing' }),
     rule('debt_repaid', /^repayments? of (?:(?:principal portion(?: of)? )?long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)/u, { section: 'financing', not: /lease/u }),
     rule('debt_issued', /^(?:proceeds from |long[- ]term )?(?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?) (?:obtained|received|availed|drawn)$|^proceeds from (?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)$/u, { section: 'financing' }),
     rule('cash_from_financing', sectionTotal('financing')),
