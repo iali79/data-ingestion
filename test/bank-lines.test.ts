@@ -68,6 +68,8 @@ describe('bank line labels', () => {
       ['Profit after taxation', 'profit_after_tax'],
       ['Profit after taxation for the year', 'profit_after_tax'],
       ['Earnings per share - basic and diluted - Restated', 'eps_basic+eps_diluted'],
+      ['Equity shareholders of the holding company', 'net_income_to_owners'],
+      ['Equity holders of the Bank', 'net_income_to_owners'],
     ];
     for (const [label, item] of cases) expect(itemOf('income', label), label).toBe(item);
   });
@@ -110,6 +112,13 @@ describe('bank line labels', () => {
     for (const label of ['Deposits and other accounts', 'Borrowings', 'Bills payable', 'Subordinated debt', 'Other liabilities', 'Surplus on revaluation of assets - net']) {
       expect(itemOf('balance', label, ['LIABILITIES']), label).toBeUndefined();
     }
+  });
+
+  it('maps a bank\'s lease payment only when the caption is that line alone, not two lines the table model fused', () => {
+    const financing = ['CASH FLOW FROM FINANCING ACTIVITIES'];
+    expect(itemOf('cash_flow', 'Payment of lease liability against right-of-use assets', financing)).toBe('lease_payments');
+    // The second line is the repayment of subordinated debt; its figure must not become lease payments.
+    expect(itemOf('cash_flow', 'Payment of lease liability against Payment of sub ordinated debt', financing)).toBeUndefined();
   });
 
   it('keeps a bank\'s lease liabilities and deferred tax placed although it prints no current / non-current headings', () => {
@@ -326,6 +335,8 @@ describe('a unit header glued to the first figure of a column', () => {
   it('reads the figure and ignores the header', () => {
     expect(parseFigure('51.33 -------------- (Rupees)')).toBe(51.33);
     expect(parseFigure('(4.10) --------------')).toBe(-4.1);
+    expect(parseFigure('1.18 (Rupees)')).toBe(1.18);
+    expect(parseFigure('7.42 (Rupees) ------')).toBe(7.42);
   });
 
   it('still reads a dash on its own as nil, and a header alone as nothing', () => {

@@ -894,8 +894,8 @@ function columnProblem(periodEnd: string, months: number | null, kind: Statement
  * unreadable is null -- a figure is never guessed.
  */
 export function parseFigure(input: string): number | null {
-  // A unit header the table model glued to the first body figure: "51.33 -------------- (Rupees)".
-  const raw = input.replace(/(?<=\d\)?)\s+[-–—_]{3,}.*$/u, '');
+  // A unit header the table model glued to the first body figure: "51.33 -------------- (Rupees)", "1.18 (Rupees)".
+  const raw = input.replace(/(?<=\d\)?)\s+(?:[-–—_]{3,}.*|\(rupees\)[-–—_\s]*)$/iu, '');
   if (fusedFigures(raw)) return null;
   let text = raw.replace(/\s+/gu, '').replace(/−/gu, '-').replace(/^[|\[\]'‘’"“”_=—§]+(?=[\d(])/u, '').replace(/[|\[\]'‘’"“”_*†‡]+$/u, '').replace(/[.,:]+$/u, '');
   if (DASH.test(text) || /^nil$/iu.test(text)) return 0;
