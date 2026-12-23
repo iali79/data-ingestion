@@ -220,6 +220,10 @@ export function placeRows(rows: StatementRow[]): Map<string, Placement> {
         side = 'claims';
         if (under === 'current_assets' || under === 'non_current_assets') under = /share capital and reserves|capital and reserves/u.test(heading) ? 'equity' : undefined;
       }
+      // A side can also open under its own word alone: an insurer prints no "equity and liabilities"
+      // heading, and a balance sheet may print its claims first.
+      if (/^(?:non[- ]?current |current )?lia[bh]\w+$|^represented by\b/u.test(heading)) side = 'claims';
+      else if (/^(?:(?:non[- ]?current |current |property (?:and|&) )?assets)$/u.test(heading)) side = 'assets';
       if (/operating activities/u.test(heading)) section = 'operating';
       if (/investing activities/u.test(heading)) section = 'investing';
       if (/financing activities/u.test(heading)) section = 'financing';

@@ -5,7 +5,7 @@ import { monthsSince } from '../financials/conventions.js';
 import { linesAboveFigures, printedUnit, unitFromShareCapital } from './units.js';
 import type { SelectedStatement } from './classify.js';
 import type { PageTable, PageTables } from './tables.js';
-import { rebuildFromText } from './fused.js';
+import { rebuildFromText, settleCaptions } from './fused.js';
 
 /**
  * Stage 5a -- a statement's table(s) as rows and dated value columns.
@@ -297,6 +297,8 @@ export function buildStatementTable(
   }
   splitFusedRows(rows, (row) => row.ocr && layoutText(row.page) === null);
   mergeSplitRows(rows, fromText.rebuilt);
+  const settled = settleCaptions(rows, layoutText);
+  if (settled.length > 0) problems.push(`${settled.length} row(s) given the caption printed on their line (R10): ${settled.map((row) => row.label || '(no caption)').join('; ').slice(0, 200)}`);
   problems.push(...settleTotalAssets(statement.statementType, rows));
   if (titleExtra.length > 0) title = `${title} ${titleExtra.join(' ')}`.trim();
   // The unit ("Rupees in '000") is printed in the header, the title block, or a body cell of the

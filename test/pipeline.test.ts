@@ -638,6 +638,16 @@ describe('validation', () => {
     expect(confirmed.has('s')).toBe(false);
   });
 
+  it('tells the asset side from the claims side by their own headings (R6)', () => {
+    const itemsOf = (rows: StatementRow[]) => matchRows('balance', rows).matches.flatMap((match) => match.items);
+    // An insurer: no "equity and liabilities" heading.
+    expect(itemsOf([row('a', 'Property and equipment', ['1', '1'], ['Assets']), row('b', 'Deferred taxation', ['5', '4'], ['Liabilities', 'Underwriting provisions'])])).toEqual(['net_ppe', 'deferred_taxes']);
+    // Claims printed first: the assets after them are still assets.
+    expect(itemsOf([row('a', 'Share capital', ['9', '9'], ['EQUITY AND LIABILITIES', 'Share capital and reserves']), row('b', 'Stock-in-trade', ['3', '2'], ['ASSETS', 'Current assets']), row('c', 'Deferred taxation', ['5', '4'])])).toEqual(['share_capital', 'total_inventory', 'deferred_tax_asset']);
+    // A bank's equity stands under "Represented by", here after a "Liabilities" the scan misread.
+    expect(itemsOf([row('a', 'Advances', ['9', '9'], ['ASSETS']), row('b', 'Share capital', ['3', '2'], ['REPRESENTED BY:'])])).toContain('share_capital');
+  });
+
   it('gives "Total assets" to the total under it when the arithmetic says the caption slipped (R8)', () => {
     const slipped = () => [row('n', '', ['300', '280']), row('c', 'Cash and bank balances', ['40', '50']), row('t', 'Total assets', ['90', '70']), row('u', '', ['390', '350'])];
     const rows = slipped();
