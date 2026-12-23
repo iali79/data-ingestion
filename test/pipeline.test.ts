@@ -665,6 +665,20 @@ describe('validation', () => {
     expect(run(['(1,000)', '(200)', '(800)'])).toEqual({ profit_before_tax: -1_000_000, taxation: -200_000, profit_after_tax: -800_000 });
   });
 
+  it('reads a credit from the sum between two profit lines whose captions name no item (U3, A1)', () => {
+    const run = (rows: StatementRow[]) => {
+      const t = table(rows);
+      const drops: Drop[] = [];
+      const kept = applyChecks(valuesFromMatches('income', t, matchRows('income', rows).matches, confirmTotals(t), drops), [t], drops);
+      return Object.fromEntries(kept.map((value) => [value.key, value.value]));
+    };
+    // -5,986 + 900 = -5,086: the levy raised the profit.
+    expect(run([row('b', 'Profit before levies', ['(5,986)']), row('l', 'Levies', ['900']), row('m', 'Profit after levies and taxation', ['(5,086)'])]).levies).toBe(-900_000);
+    expect(run([row('b', 'Profit before levies', ['5,986']), row('l', 'Levies', ['(900)']), row('m', 'Profit after levies and taxation', ['5,086'])]).levies).toBe(900_000);
+    // Tax lines adding up to their own total, printed as positive costs: charges.
+    expect(run([row('l', 'Levies', ['900']), row('t', 'Deferred', ['100']), row('m', 'Total tax expense for the year', ['1,000'])]).levies).toBe(900_000);
+  });
+
   it('delivers an OCR figure only when a check confirms it (V6)', () => {
     const rows = [row('s', 'Sales - net', ['3,762,793,904'], [], true), row('c', 'Cost of sales', ['(3,658,075,471)'], [], true), row('f', 'Finance cost', ['(108,547,214)'], [], true)];
     const t = { ...table(rows), method: 'docling-ocr' as const, unitScale: 1 };

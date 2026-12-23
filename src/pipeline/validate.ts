@@ -2,7 +2,7 @@ import type { Statement } from '../financials/definitions.js';
 import type { ReportedValue } from '../financials/derive.js';
 import { EXPENSES, NON_NEGATIVE, PER_SHARE } from '../financials/conventions.js';
 import { buildConstraints } from './constraints.js';
-import { cellKey, holds } from './constraint-types.js';
+import { cellKey, cellValue, holds, type Constraint, type Term } from './constraint-types.js';
 import { normalizeLabel, type Match } from './labels.js';
 import type { StatementRow, StatementTable } from './normalize.js';
 
@@ -161,6 +161,7 @@ export function applyChecks(values: ReportedValue[], tables: StatementTable[], d
       for (const term of constraint.terms) {
         const value = byCell.get(cellKey(term.cell));
         // A charge enters these identities as -|x|; a term that holds as +|x| is a credit.
+        if (value && constraint.rule === 'A1' && CREDITABLE.has(value.key) && runsBetweenProfits(tables, constraint, term)) value.value = 0 - (cellValue(tables, term.cell) ?? 0) * term.scale;
         if (value && term.magnitude && term.sign === 1 && CREDITABLE.has(value.key) && /^I[24]$/u.test(constraint.rule)) value.value = -Math.abs(value.value);
       }
     } else if (!constraint.advisory && constraint.rule !== 'A1') {
@@ -178,6 +179,21 @@ export function applyChecks(values: ReportedValue[], tables: StatementTable[], d
     drops.push({ item: value.key, reason: `V6: no check confirms it (${value.periodEnd}${value.months ? `/${value.months}` : ''})` });
   }
   return values.filter((value) => !removed.has(value));
+}
+
+const PROFIT_LINE = /\b(?:profit|loss|income)\b.*\b(?:before|after|for the)\b/iu;
+
+/**
+ * A printed sum from one profit line to a later one, this charge among its parts: "(Loss) before
+ * levies (5,986) + Levies 900 = Loss after levies (5,086)". It adds the figure with the sign it is
+ * printed with, so a figure that raised the profit is a credit. This settles the sign where I2 and
+ * I4 cannot be evaluated because the profit line's caption is unusual. A sum of tax lines alone has
+ * no profit line in it and says nothing about the sign.
+ */
+function runsBetweenProfits(tables: StatementTable[], constraint: Constraint, charge: Term): boolean {
+  const label = (term: Term) => normalizeLabel(tables[term.cell.table]?.rows.find((row) => row.id === term.cell.row)?.label ?? '');
+  const total = constraint.terms.at(-1)!;
+  return charge !== total && PROFIT_LINE.test(label(total)) && constraint.terms.some((term) => term !== total && term !== charge && PROFIT_LINE.test(label(term)));
 }
 
 /** Items U3 delivers as positive expenses that can be credits. */
