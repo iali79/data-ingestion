@@ -2,9 +2,9 @@ import type { Statement } from '../financials/definitions.js';
 import type { Figures, PeriodFigures, ReportedValue } from '../financials/derive.js';
 import { EXPENSES, PER_SHARE } from '../financials/conventions.js';
 import { holds, residual, type CellRef, type Constraint, type Term } from './constraint-types.js';
-import { LABEL_RULES, matchRows, normalizeLabel, placeRows, type Match, type Under } from './labels.js';
+import { isAuthorisedCapital, LABEL_RULES, matchRows, normalizeLabel, placeRows, type Match, type Under } from './labels.js';
 import type { StatementRow, StatementTable } from './normalize.js';
-import { MAX_RUN, TOTAL_LABEL } from './validate.js';
+import { TOTAL_LABEL, totalRuns } from './validate.js';
 
 /**
  * Stage 6b: every relation a filing's printed figures must satisfy, as cell-level constraints
@@ -35,8 +35,6 @@ const KIND: Record<StatementTable['statementType'], Statement> = { income_statem
 const NOT_AMOUNT = /\bper share\b|\beps\b|number of (?:ordinary )?shares|weighted average|\(rupees\)$/u;
 /** The "- Basic" / "- Diluted" lines under an "Earnings per share" heading. */
 const EPS_LINE = /^(?:- )?(?:basic|diluted)\b/u;
-/** Authorised capital is printed under the equity heading but is not part of equity (R3). */
-const AUTHORISED = /\bauthori[sz]ed\b/u;
 const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?`;
 /** The PSX post-2023 subtotal above levies: "Profit before levies and income tax", "Profit before minimum tax differential, final tax and income tax". */
 const PRE_LEVY = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period))?(?: -)? before\b.*\b(?:lev(?:y|ies)|minimum|final)\b`, 'u');
@@ -162,32 +160,6 @@ interface Structure {
 }
 
 /**
- * The runs confirmTotals finds in one column: a live stack of rows, a total row consuming the
- * shortest run of live rows (at least two) that adds up to it, the total then live in their place.
- * So a subtotal and the rows it closes are never both in a larger run.
- */
-function runsInColumn(table: StatementTable, column: number): Array<{ total: number; parts: number[] }> {
-  const runs: Array<{ total: number; parts: number[] }> = [];
-  const live: number[] = [];
-  for (const [index, row] of table.rows.entries()) {
-    const value = row.values[column];
-    if (value === null || value === undefined) continue;
-    if (isTotalRow(row)) {
-      let sum = 0;
-      for (let k = 1; k <= Math.min(MAX_RUN, live.length); k++) {
-        sum += table.rows[live[live.length - k]!]!.values[column]!;
-        if (k >= 2 && Math.abs(sum - value) <= 0.5 * k + 0.5) {
-          runs.push({ total: index, parts: live.splice(live.length - k, k) });
-          break;
-        }
-      }
-    }
-    live.push(index);
-  }
-  return runs;
-}
-
-/**
  * Whether a structure can be read in `column`: the total and every part are printed there, and
  * every other row inside the run prints nothing there, unless it has a figure in a column that
  * found the run (where a subtotal inside the run consumed it). A row printed only in this column,
@@ -275,7 +247,7 @@ function headingStructures(context: Context, table: StatementTable, index: numbe
       const row = table.rows[above]!;
       if (placed.get(row.id)?.under !== under) break;
       if (row.values.every((value) => value === null)) continue;
-      if ([row.label, ...row.headings].some((text) => AUTHORISED.test(normalizeLabel(text)))) continue;
+      if (isAuthorisedCapital(row)) continue;
       if (isTotalRow(row) || !isAmountRow(row)) nested = true;
       parts.unshift(above);
     }
@@ -287,7 +259,7 @@ function headingStructures(context: Context, table: StatementTable, index: numbe
 function tableSums(context: Context, table: StatementTable, index: number): Constraint[] {
   const proposals = new Map<number, Map<string, Structure>>();
   for (const column of valueColumns(table)) {
-    for (const run of runsInColumn(table, column)) {
+    for (const run of totalRuns(table, column)) {
       const rows = [run.total, ...run.parts].map((row) => table.rows[row]!);
       if (!rows.every(isAmountRow)) continue;
       const byParts = proposals.get(run.total) ?? new Map<string, Structure>();

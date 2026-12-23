@@ -2,8 +2,8 @@ import type { Statement } from '../financials/definitions.js';
 import type { ReportedValue } from '../financials/derive.js';
 import { EXPENSES, NON_NEGATIVE, PER_SHARE } from '../financials/conventions.js';
 import { buildConstraints } from './constraints.js';
-import { cellKey, cellValue, holds, type Constraint, type Term } from './constraint-types.js';
-import { normalizeLabel, type Match } from './labels.js';
+import { cellKey, cellValue, holds, residual, type Constraint, type Term } from './constraint-types.js';
+import { isAuthorisedCapital, normalizeLabel, type Match } from './labels.js';
 import type { StatementRow, StatementTable } from './normalize.js';
 
 /**
@@ -32,42 +32,59 @@ export interface Drop {
 export const TOTAL_LABEL =
   /^(?:total\b|gross\b|operating \(?(?:profit|loss)|\(?(?:profit|loss)\)?(?: \/ \(?(?:profit|loss)\)?)? from operations$|.*\b(?:profit|loss)\)?(?: \/ \(?(?:profit|loss)\)?)? (?:before|after|for the)\b|(?:share ?holders|members)'? (?:equity|funds)$|equity attributable to (?:the )?(?:owners|equity holders|shareholders)\b|net assets$|net cash\b|net \(?(?:increase|decrease)|cash (?:generated|used|\(used in\)|from)\b.*operations$|cash and cash equivalents at (?:the )?end)/u;
 /** How far above a total its components may start. */
-export const MAX_RUN = 40;
+const MAX_RUN = 40;
 
 /** Row id -> columns (value indexes) confirmed by table arithmetic, with the total that confirmed them. */
 export type Confirmed = Map<string, Map<number, string>>;
 
-export function confirmTotals(table: StatementTable): Confirmed {
-  const confirmed: Confirmed = new Map();
-  const mark = (row: StatementRow, column: number, by: string) => {
-    const columns = confirmed.get(row.id) ?? new Map<number, string>();
-    if (!columns.has(column)) columns.set(column, by);
-    confirmed.set(row.id, columns);
-  };
-  for (const column of table.columns) {
-    const live: StatementRow[] = [];
-    for (const row of table.rows) {
-      const value = row.values[column.index];
-      if (value === null || value === undefined) continue;
-      const label = normalizeLabel(row.label);
-      if (!label || TOTAL_LABEL.test(label)) {
-        let sum = 0;
-        let found = -1;
-        for (let k = 1; k <= Math.min(MAX_RUN, live.length); k++) {
-          sum += live[live.length - k]!.values[column.index]!;
-          if (k >= 2 && Math.abs(sum - value) <= 0.5 * k + 0.5) {
-            found = k;
-            break;
-          }
+/**
+ * The runs of rows that totals close in one column, as indexes into table.rows: a live stack of
+ * rows, a total row consuming the shortest run of live rows that adds up to it, the total then live
+ * in their place. So a subtotal and the rows it closes are never both in a larger run.
+ *
+ * A total equal to the one row above it closes a section of one line ("Dividend paid" and the
+ * financing total): that proves nothing and is not a run, but the total takes the row's
+ * place and the search ends: a longer run would need the section above to cancel out, which is what
+ * a subtotal read with the wrong sign does. Authorised capital is in no run: with it, a sum can hide
+ * a figure that lost a digit.
+ */
+export function totalRuns(table: StatementTable, column: number): Array<{ total: number; parts: number[] }> {
+  const runs: Array<{ total: number; parts: number[] }> = [];
+  const live: number[] = [];
+  for (const [index, row] of table.rows.entries()) {
+    const value = row.values[column];
+    if (value === null || value === undefined || isAuthorisedCapital(row)) continue;
+    const label = normalizeLabel(row.label);
+    if (!label || TOTAL_LABEL.test(label)) {
+      let sum = 0;
+      for (let k = 1; k <= Math.min(MAX_RUN, live.length); k++) {
+        sum += table.rows[live[live.length - k]!]!.values[column]!;
+        if (k === 1 && value !== 0 && sum === value) {
+          live.pop();
+          break;
         }
-        if (found > 0) {
-          const parts = live.splice(live.length - found, found);
-          const by = `A1 sum to ${row.id}`;
-          for (const part of parts) mark(part, column.index, by);
-          mark(row, column.index, by);
+        if (k >= 2 && Math.abs(sum - value) <= 0.5 * k + 0.5) {
+          runs.push({ total: index, parts: live.splice(live.length - k, k) });
+          break;
         }
       }
-      live.push(row);
+    }
+    live.push(index);
+  }
+  return runs;
+}
+
+export function confirmTotals(table: StatementTable): Confirmed {
+  const confirmed: Confirmed = new Map();
+  for (const { index: column } of table.columns) {
+    for (const run of totalRuns(table, column)) {
+      const by = `A1 sum to ${table.rows[run.total]!.id}`;
+      for (const index of [...run.parts, run.total]) {
+        const row = table.rows[index]!;
+        const columns = confirmed.get(row.id) ?? new Map<number, string>();
+        if (!columns.has(column)) columns.set(column, by);
+        confirmed.set(row.id, columns);
+      }
     }
   }
   return confirmed;
@@ -157,6 +174,8 @@ export function applyChecks(values: ReportedValue[], tables: StatementTable[], d
   const byCell = new Map<string, ReportedValue>();
   for (const value of values) if (value.cell) byCell.set(cellKey(value.cell), value);
 
+  // Values some relation holds for to the last digit, not only within the allowance for rounding (V7).
+  const exact = new Set<ReportedValue>();
   for (const constraint of buildConstraints(tables, values)) {
     const outcome = holds(tables, constraint);
     if (outcome === null) continue;
@@ -164,6 +183,7 @@ export function applyChecks(values: ReportedValue[], tables: StatementTable[], d
     if (outcome) {
       const id = constraint.rule === 'A1' ? constraint.id : constraint.rule;
       inputs.forEach((value) => confirm(value, id));
+      if (Math.abs(residual(tables, constraint)!) < 0.5) inputs.forEach((value) => exact.add(value));
       for (const term of constraint.terms) {
         const value = byCell.get(cellKey(term.cell));
         // A charge enters these identities as -|x|; a term that holds as +|x| is a credit.
@@ -177,6 +197,15 @@ export function applyChecks(values: ReportedValue[], tables: StatementTable[], d
   }
 
   confirmEps(values, removed);
+
+  // V7: a scan's last digit can be misread by less than the allowance for rounding, and every sum
+  // still closes within it. Read by OCR, a figure needs one relation that closes exactly.
+  for (const value of values) {
+    if (removed.has(value) || !value.checks?.length || exact.has(value) || PER_SHARE.has(value.key) || !value.cell) continue;
+    if (!tables[value.cell.table]?.rows.find((row) => row.id === value.cell!.row)?.ocr) continue;
+    removed.add(value);
+    drops.push({ item: value.key, reason: `V7: read from a scan, and its sums close only within rounding (${value.periodEnd}${value.months ? `/${value.months}` : ''})` });
+  }
 
   // V6: nothing unconfirmed is delivered.
   for (const value of values) {

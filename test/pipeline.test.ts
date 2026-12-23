@@ -724,6 +724,50 @@ describe('validation', () => {
     expect(drops.every((drop) => drop.reason.startsWith('V6'))).toBe(true);
   });
 
+  it('holds a scanned figure whose sums close only within rounding, and keeps the same figure from a text layer (V7)', () => {
+    const run = (ocr: boolean, gross: string) => {
+      const rows = [row('s', 'Revenue', ['1,000,000'], [], ocr), row('c', 'Cost of sales', ['(600,000)'], [], ocr), row('g', 'Gross profit', [gross], [], ocr)];
+      const t = { ...table(rows), unitScale: 1 };
+      return applyChecks(valuesFromMatches('income', t, matchRows('income', rows).matches, confirmTotals(t), []), [t], []).length;
+    };
+    expect(run(true, '400,001')).toBe(0);
+    expect(run(true, '400,000')).toBe(3);
+    expect(run(false, '400,001')).toBe(3);
+  });
+
+  it('never proves a subtotal by a later one-line section it cancels out of (A1)', () => {
+    // The investing total should be (300): read without its brackets, it cancels its own rows, and
+    // everything above the financing total then "adds up" to that total.
+    const t = table(
+      [
+        row('a', 'Fixed capital expenditure', ['(500)']),
+        row('b', 'Dividend income received', ['200']),
+        row('i', 'Total cash used in investing activities', ['300']),
+        row('d', 'Dividend paid', ['(70)']),
+        row('f', 'Total cash used in financing activities', ['(70)']),
+      ],
+      'cash_flow',
+    );
+    expect([...confirmTotals(t).keys()]).toEqual([]);
+  });
+
+  it('leaves authorised capital out of the equity sum, where it could stand in for a lost digit (A1)', () => {
+    const equity = (profit: string) =>
+      confirmTotals(
+        table(
+          [
+            row('u', '20,000,000 shares of Rs.10 each', ['200,000'], ['SHARE CAPITAL AND RESERVES', 'Authorized capital']),
+            row('i', 'Issued, subscribed and paid up capital', ['119,460']),
+            row('p', 'Unappropriated profit', [profit]),
+            row('t', '', ['372,224']),
+          ],
+          'balance_sheet',
+        ),
+      ).size;
+    expect(equity('252,764')).toBe(3);
+    expect(equity('52,764')).toBe(0);
+  });
+
   it('drops a native figure no check confirms too, and keeps the ones a sum confirms (V6)', () => {
     const rows = [row('s', 'Revenue', ['1,000']), row('c', 'Cost of sales', ['(600)']), row('g', 'Gross profit', ['400']), row('f', 'Finance cost', ['(50)'])];
     const t = table(rows);

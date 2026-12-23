@@ -15,7 +15,7 @@ import { normalizeLabel } from './pipeline/labels.js';
 import type { StatementRow, StatementTable } from './pipeline/normalize.js';
 import { readNotes } from './pipeline/notes.js';
 import type { TableExtraction } from './pipeline/tables.js';
-import { confirmTotals, MAX_RUN, TOTAL_LABEL, type Drop } from './pipeline/validate.js';
+import { confirmTotals, TOTAL_LABEL, totalRuns, type Drop } from './pipeline/validate.js';
 import { countFigures, scorePeriods, type AnswerKey, type Score } from './score.js';
 
 /**
@@ -130,8 +130,6 @@ export interface FilingMetrics extends FilingMeta {
     /** Printed total cells (a total row in a kept column) that no run confirms. */
     unconfirmedTotals: number;
     crossColumnFailures: number;
-    /** Cells where the mirror in this file and confirmTotals disagree; must be 0. */
-    mirrorMismatches: number;
   };
   score: Score | null;
   /** What the run itself recorded, to see how far the current code has moved from it. */
@@ -176,34 +174,11 @@ async function readJson<T>(file: string): Promise<T | null> {
   }
 }
 
-/** Every A1 run confirmTotals finds, with its rows. The same walk as confirmTotals, recording the runs. */
+/** Every A1 run of a table, by row id. */
 export function a1Runs(table: StatementTable, tableIndex = 0): A1Run[] {
-  const runs: A1Run[] = [];
-  for (const column of table.columns) {
-    const live: StatementRow[] = [];
-    for (const row of table.rows) {
-      const value = row.values[column.index];
-      if (value === null || value === undefined) continue;
-      const label = normalizeLabel(row.label);
-      if (!label || TOTAL_LABEL.test(label)) {
-        let sum = 0;
-        let found = -1;
-        for (let k = 1; k <= Math.min(MAX_RUN, live.length); k++) {
-          sum += live[live.length - k]!.values[column.index]!;
-          if (k >= 2 && Math.abs(sum - value) <= 0.5 * k + 0.5) {
-            found = k;
-            break;
-          }
-        }
-        if (found > 0) {
-          const parts = live.splice(live.length - found, found);
-          runs.push({ table: tableIndex, column: column.index, total: row.id, parts: parts.map((part) => part.id) });
-        }
-      }
-      live.push(row);
-    }
-  }
-  return runs;
+  return table.columns.flatMap(({ index: column }) =>
+    totalRuns(table, column).map((run) => ({ table: tableIndex, column, total: table.rows[run.total]!.id, parts: run.parts.map((part) => table.rows[part]!.id) })),
+  );
 }
 
 /**
@@ -464,12 +439,10 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
 
   let runs = 0;
   let unconfirmed = 0;
-  let mirrorMismatches = 0;
   const failures: CrossColumnFailure[] = [];
   for (const [index, table] of tables.entries()) {
     const found = a1Runs(table, index);
     runs += found.length;
-    mirrorMismatches += mirrorMismatch(table, found);
     failures.push(...crossColumnFailures(table, found, index));
     unconfirmed += unconfirmedTotals(table).length;
   }
@@ -513,7 +486,7 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
     ratios,
     runtime,
     empty: counts.empty,
-    a1: { runs, unconfirmedTotals: unconfirmed, crossColumnFailures: failures.filter((failure) => !failure.confirmedOtherwise).length, mirrorMismatches },
+    a1: { runs, unconfirmedTotals: unconfirmed, crossColumnFailures: failures.filter((failure) => !failure.confirmedOtherwise).length },
     score: answers[meta.url] ? scorePeriods(periods, answers[meta.url]!) : null,
     recorded: {
       values: recordedValidation?.values.length ?? null,
@@ -526,13 +499,6 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
     corrections: replayed.corrections,
     unresolved: replayed.unresolved,
   };
-}
-
-/** Cells the recorded runs confirm that confirmTotals does not, or the reverse. */
-function mirrorMismatch(table: StatementTable, runs: A1Run[]): number {
-  const mine = new Set(runs.flatMap((run) => [run.total, ...run.parts].map((row) => `${row}:${run.column}`)));
-  const theirs = new Set([...confirmTotals(table)].flatMap(([row, columns]) => [...columns.keys()].map((column) => `${row}:${column}`)));
-  return [...mine].filter((cell) => !theirs.has(cell)).length + [...theirs].filter((cell) => !mine.has(cell)).length;
 }
 
 const RULES = ['A1', 'I1', 'I2', 'B4', 'B5', 'F4', 'F5', 'X1', 'X2', 'E1', 'V5', 'V6', 'R5', 'negative', 'other'];
@@ -563,7 +529,7 @@ function report(metrics: FilingMetrics[]): string {
   lines.push('', 'vs.run: figures delivered now (statements and notes) less those the run itself recorded in validation.json.');
   lines.push(`drops by rule: ${Object.entries(drops).map(([rule, count]) => `${rule} ${count}`).join(', ') || 'none'}`);
   lines.push(`delivered figures carrying each check: ${Object.entries(checks).sort().map(([family, count]) => `${family} ${count}`).join(', ')}`);
-  lines.push(`unchecked on OCR pages (V5 should make this 0): ${sum((item) => item.uncheckedOcr)}; A1 mirror mismatches (must be 0): ${sum((item) => item.a1.mirrorMismatches)}`);
+  lines.push(`unchecked on OCR pages (V5 should make this 0): ${sum((item) => item.uncheckedOcr)}`);
   for (const item of scored) {
     for (const wrong of item.score!.wrong) lines.push(`  WRONG ${item.id} ${wrong}`);
     for (const missing of item.score!.missing) lines.push(`  missing ${item.id} ${missing}`);

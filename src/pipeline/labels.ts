@@ -287,14 +287,22 @@ function epsItems(label: string): string[] {
   return ['eps_basic'];
 }
 
-/** Authorised capital is printed under the equity heading but is not part of equity. */
-const AUTHORISED = /\bauthori[sz]ed\b/u;
+/**
+ * Whether a row is the authorised capital: printed under the equity heading, but not part of
+ * equity. Either its caption says so, or the heading directly above it ("Authorised capital" over
+ * "20,000,000 shares of Rs. 10 each"); an issued capital line further below the heading is not.
+ */
+export function isAuthorisedCapital(row: Pick<StatementRow, 'label' | 'headings'>): boolean {
+  const label = normalizeLabel(row.label);
+  if (/\bauthori[sz]ed\b/u.test(label)) return true;
+  return !/\b(?:issued|paid)\b/u.test(label) && /\bauthori[sz]ed\b/u.test(normalizeLabel(row.headings.at(-1) ?? ''));
+}
 
 function addsUpUnder(rows: StatementRow[], index: number, under: string, placed: Map<string, Placement>): boolean {
   const row = rows[index]!;
   const parts = rows.slice(0, index).filter((item) =>
     placed.get(item.id)?.under === under && normalizeLabel(item.label) && item.values.some((value) => value !== null) &&
-    ![...item.headings, item.label].some((text) => AUTHORISED.test(normalizeLabel(text))));
+    !isAuthorisedCapital(item));
   if (parts.length === 0) return false;
   return row.values.some((value, column) =>
     value !== null && value !== undefined && parts.every((item) => item.values[column] !== null && item.values[column] !== undefined) &&
