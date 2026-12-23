@@ -64,7 +64,7 @@ export interface StatementTable {
 
 const KIND: Record<StatementType, Statement> = { income_statement: 'income', balance_sheet: 'balance', cash_flow: 'cash_flow' };
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const MONTH_DATE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s*(\d{1,2})\b|\b(\d{1,2})\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/iu;
+const MONTH_DATE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:[a-z]{0,3}mber)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s*(\d{1,2})\b|\b(\d{1,2})\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:[a-z]{0,3}mber)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/iu;
 /**
  * Header dates written short -- "30-Jun-23", "30 June 25", "30.06.2025" -- as "June 30, 2023", the
  * form the column rules read. A two-digit year is this century's. Only header and title text is
@@ -89,6 +89,8 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 export interface FilingPeriod {
   periodEnded: string | null;
   yearEndMonthDay?: string | null;
+  /** The task's own year-end (C13), known before the balance sheet has given one. */
+  fiscalYearEnd?: string | null;
   annual?: boolean;
 }
 
@@ -802,6 +804,7 @@ export function describeColumns(
     const reason = columnProblem(periodEnd, months, kind, filing.periodEnded)
     return { index, header, periodEnd, months, kept: !reason, ...(reason ? { reason } : {}) };
   });
+  if (kind === 'balance') settleInterimComparative(columns, title, filing);
   // C17: a statement reports no date after its own. A comparative headed "June 30, 2026" in the March
   // 2026 accounts (SFL, MFL) is the previous June misprinted, and would be stored as next year's.
   // Only beside a column that carries the filing's own date: PSX's own record of the period can be wrong.
@@ -816,6 +819,33 @@ export function describeColumns(
     }
   }
   return columns;
+}
+
+/**
+ * C18: an interim balance sheet compares with the last year-end, never with the same day a year
+ * earlier. A comparative that reads so took the title's day because its own was printed out of the
+ * header's reach ("30 September" and "31 December" on a line above the years), or was misprinted by
+ * the filer. It takes the one other month-end the title area prints; with none, or several, it is
+ * not kept: it would store December's balances as September's.
+ */
+function settleInterimComparative(columns: StatementColumn[], title: string, filing: FilingPeriod): void {
+  // With no usable period and no word on the report's type (C14), whether it is interim is not known.
+  if (filing.annual ?? !/^\d{4}-/u.test(filing.periodEnded ?? '')) return;
+  const dated = columns.filter((column) => column.kept);
+  const own = dated.map((column) => column.periodEnd!).sort().at(-1);
+  if (!own || own.slice(4) === filing.fiscalYearEnd) return;
+  const day = own.slice(4);
+  const others = new Set(
+    [...title.matchAll(new RegExp(MONTH_DATE.source, 'giu'))]
+      .map((match) => monthDay(match[0]))
+      .filter((found): found is string => found !== null && found !== day && found === monthEnd('2001', Number(found.slice(1, 3)))),
+  );
+  for (const column of dated) {
+    if (column.periodEnd === own || column.periodEnd!.slice(4) !== day) continue;
+    const yearEnd = `${column.periodEnd!.slice(0, 4)}${[...others][0]}`;
+    if (others.size === 1 && monthDay(column.header) === null && yearEnd < own) column.periodEnd = yearEnd;
+    else Object.assign(column, { kept: false, reason: 'an interim balance sheet compares with the last year-end, not this day a year earlier' });
+  }
 }
 
 /**

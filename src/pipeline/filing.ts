@@ -186,7 +186,7 @@ export function proveStatements(
 ): ProofResult {
   // The year-end the columns were dated with (buildStatements): the first balance sheet's, else the task's.
   const balance = verified.tables.find((table) => table.statementType === 'balance_sheet');
-  const period = { annual: filing.annual ?? /^\d{4}$/u.test(filing.periodEnded ?? ''), yearEnd: (balance ? financialYearEnd(balance) : null) ?? filing.fiscalYearEnd ?? null };
+  const period = { annual: annualPeriod(filing), yearEnd: (balance ? financialYearEnd(balance, filing) : null) ?? filing.fiscalYearEnd ?? null };
   return proveFiling(verified.tables, verified.values, classification ? readProofTables(classification, pages, filing, analysis, verified.tables, unitHint) : [], period);
 }
 
@@ -236,10 +236,10 @@ export function buildStatements(
   let yearEndMonthDay: string | null = ordered.some((statement) => statement.statementType === 'balance_sheet') ? null : hinted;
   const out: StatementTable[] = [];
   for (const statement of ordered) {
-    const table = buildStatementTable(statement, pages, { periodEnded: filing.periodEnded, annual: filing.annual, yearEndMonthDay }, layoutText(analysis));
+    const table = buildStatementTable(statement, pages, { periodEnded: filing.periodEnded, annual: filing.annual, yearEndMonthDay, fiscalYearEnd: hinted }, layoutText(analysis));
     if (statement.hinted) table.problems.push(`pages ${statement.pages.join('+')} from an admin hint`);
     if (statement.statementType === 'balance_sheet' && !yearEndMonthDay) {
-      const printed = financialYearEnd(table);
+      const printed = financialYearEnd(table, filing);
       if (printed && hinted && printed !== hinted) table.problems.push(`the balance sheet prints a year-end of ${printed.slice(1)}, not the task's ${hinted.slice(1)}; the printed one is used`);
       yearEndMonthDay = printed ?? hinted;
     }
@@ -441,13 +441,16 @@ function missingStatement(classification: Classification): boolean {
  * The financial year-end month-day from the balance sheet's columns: an interim balance sheet
  * compares with the last year-end (its second column); an annual one's own date is the year-end.
  */
-function financialYearEnd(table: StatementTable): string | null {
+function financialYearEnd(table: StatementTable, filing: { periodEnded: string | null; annual?: boolean }): string | null {
   const [first, second] = table.columns.filter((column) => column.periodEnd);
   const firstDay = first?.periodEnd?.slice(4) ?? null;
   const secondDay = second?.periodEnd?.slice(4) ?? null;
   if (firstDay && secondDay && firstDay !== secondDay) return secondDay;
-  return firstDay;
+  // An interim balance sheet's own date is no year-end (C18): counted from it, every period would be a full year.
+  return annualPeriod(filing) || firstDay !== filing.periodEnded?.slice(4) ? firstDay : null;
 }
+
+const annualPeriod = (filing: { periodEnded: string | null; annual?: boolean }) => filing.annual ?? /^\d{4}$/u.test(filing.periodEnded ?? '');
 
 /** The same figure read twice (a statement repeated in a filing) keeps its first reading. */
 function dedupe(values: ReportedValue[]): ReportedValue[] {

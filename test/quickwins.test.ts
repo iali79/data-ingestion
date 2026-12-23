@@ -187,6 +187,16 @@ describe('task period and year-end in the columns (C13, C14)', () => {
     expect(columns(null)).toEqual(['2019-06-30:ok', '2018-06-30:ok']);
   });
 
+  it("dates an interim balance sheet's comparative at the last year-end, never the same day a year earlier (C18)", () => {
+    const columns = (title: string, headers = ['2023', '2022'], fiscalYearEnd: string | null = null) =>
+      describeColumns(headers, title, 'balance', { periodEnded: '2023-09-30', fiscalYearEnd }).map((column) => (column.kept ? column.periodEnd : null));
+    expect(columns('STATEMENT OF FINANCIAL POSITION AS AT 30 SEPTEMBER 2023 (Un-audited) 30 September (Audited) 31 December')).toEqual(['2023-09-30', '2022-12-31']);
+    expect(columns('STATEMENT OF FINANCIAL POSITION AS AT 30 SEPTEMBER 2023')).toEqual(['2023-09-30', null]);
+    expect(columns('STATEMENT OF FINANCIAL POSITION', ['September 30, 2023', 'September 30, 2022'])).toEqual(['2023-09-30', null]);
+    // Accounts for a full year listed as a quarter's.
+    expect(columns('STATEMENT OF FINANCIAL POSITION AS AT 30 SEPTEMBER 2023', ['2023', '2022'], '-09-30')).toEqual(['2023-09-30', '2022-09-30']);
+  });
+
   it('reads an annual filing with no usable period as annual when the task says so', () => {
     const columns = describeColumns(['2019', '2018'], 'Statement of Profit or Loss', 'income', { periodEnded: null, annual: true, yearEndMonthDay: '-06-30' });
     expect(columns.map((column) => `${column.periodEnd}/${column.months}`)).toEqual(['2019-06-30/12', '2018-06-30/12']);
