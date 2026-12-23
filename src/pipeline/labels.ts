@@ -256,6 +256,12 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
       if (total) matches.push({ row, items: [total.item], rule: total.rule });
       continue;
     }
+    // Banks still print this line, nil, from before IFRS 16; their lease liabilities are inside other
+    // liabilities, so its nil is not "no lease liabilities".
+    if (where.under === 'bank_liabilities' && /subject to finance lease$/u.test(label) && row.values.every((value) => !value)) {
+      unmatched.push(row);
+      continue;
+    }
     const found = LABEL_RULES[kind].find(
       (candidate) =>
         candidate.label.test(label) &&

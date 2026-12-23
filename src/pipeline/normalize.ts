@@ -799,9 +799,14 @@ export function describeColumns(
             : titleMonths ?? fromTitleOrYearEnd(titleLength, sinceYearEnd);
     if (!year || !date) return { index, header, periodEnd: null, months, kept: false, reason: 'column period not printed' };
     const periodEnd = `${year}${date}`;
-    const reason = columnProblem(periodEnd, months, kind, filing.periodEnded);
+    const reason = columnProblem(periodEnd, months, kind, filing.periodEnded)
     return { index, header, periodEnd, months, kept: !reason, ...(reason ? { reason } : {}) };
   });
+  // C17: a statement reports no date after its own. A comparative headed "June 30, 2026" in the March
+  // 2026 accounts (SFL, MFL) is the previous June misprinted, and would be stored as next year's.
+  // Only beside a column that carries the filing's own date: PSX's own record of the period can be wrong.
+  if (filing.periodEnded && columns.some((column) => column.kept && column.periodEnd === filing.periodEnded))
+    for (const column of columns.filter((item) => item.kept && item.periodEnd! > filing.periodEnded!)) Object.assign(column, { kept: false, reason: 'dated after the statement itself' });
   const seen = new Map<string, number>();
   for (const column of columns) if (column.kept) seen.set(`${column.periodEnd}|${column.months}`, (seen.get(`${column.periodEnd}|${column.months}`) ?? 0) + 1);
   for (const column of columns) {

@@ -648,6 +648,12 @@ describe('validation', () => {
     expect(itemsOf([row('a', 'Advances', ['9', '9'], ['ASSETS']), row('b', 'Share capital', ['3', '2'], ['REPRESENTED BY:'])])).toContain('share_capital');
   });
 
+  it('does not read a bank\u2019s nil finance lease line as having no lease liabilities', () => {
+    const bank = (cells: string[]) => matchRows('balance', [row('l', 'Liabilities against assets subject to finance lease', cells, ['LIABILITIES']), row('n', 'NET ASSETS', ['5', '5'])]).matches.flatMap((match) => match.items);
+    expect(bank(['-', '-'])).not.toContain('lease_liabilities_non_current');
+    expect(bank(['120', '-'])).toContain('lease_liabilities_non_current');
+  });
+
   it('gives "Total assets" to the total under it when the arithmetic says the caption slipped (R8)', () => {
     const slipped = () => [row('n', '', ['300', '280']), row('c', 'Cash and bank balances', ['40', '50']), row('t', 'Total assets', ['90', '70']), row('u', '', ['390', '350'])];
     const rows = slipped();
