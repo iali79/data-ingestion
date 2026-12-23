@@ -87,5 +87,6 @@ export function applyUnitHint(tables: StatementTable[], hints: FilingHints | nul
     if (table.unitScale === hints.unitScale && table.unitPrinted) continue;
     table.problems.push(`unit x${hints.unitScale} from an admin hint (read ${table.unitPrinted ? `x${table.unitScale} as printed` : 'no printed unit'})`);
     table.unitScale = hints.unitScale;
+    table.unitAssumed = false;
   }
 }

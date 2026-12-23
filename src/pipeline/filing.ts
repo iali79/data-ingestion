@@ -409,7 +409,7 @@ function pageEvidence(pageNumber: number, analysis: DocumentAnalysis, tables: St
 
 /**
  * Rule U1: a statement that prints no unit takes the unit the filing's other statements print,
- * when they all print the same one. Otherwise it stays in rupees as printed, and says so.
+ * when they all print the same one. Otherwise nothing settles it, and proof.ts withholds it (U5).
  */
 function inheritUnits(tables: StatementTable[]): void {
   const printed = new Set(tables.filter((table) => table.unitPrinted).map((table) => table.unitScale));
@@ -417,7 +417,10 @@ function inheritUnits(tables: StatementTable[]): void {
     if (printed.size === 1) {
       table.unitScale = [...printed][0]!;
       table.problems.push(`no unit printed; took x${table.unitScale} from the filing's other statements`);
-    } else if (printed.size > 1) table.problems.push('no unit printed and the other statements disagree; read as rupees');
+    } else {
+      table.unitAssumed = true;
+      table.problems.push(printed.size > 1 ? 'no unit printed, and the other statements disagree' : 'no unit printed on any statement');
+    }
   }
 }
 

@@ -78,6 +78,9 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
     return signals;
   };
 
+  // U5: a figure whose unit nobody printed may be a thousand times too small.
+  for (const table of tables.filter((item) => item.unitAssumed)) withhold(KIND[table.statementType], table.basis, 'U5: no unit is printed, and no other statement or the share capital line gives it');
+
   // BA1 / BA2: the label of each statement, and the filing's labels together.
   const labelled = present.some((item) => item.basis !== 'unknown');
   const weak = new Set<string>();

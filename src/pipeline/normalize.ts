@@ -1,7 +1,8 @@
 import type { ConsolidationBasis, StatementType } from '../parser.js';
 import type { BasisSignal } from './basis.js';
 import type { Statement } from '../financials/definitions.js';
-import { monthsSince, unitFromHeaders, unitFromText } from '../financials/conventions.js';
+import { monthsSince } from '../financials/conventions.js';
+import { linesAboveFigures, printedUnit, unitFromShareCapital } from './units.js';
 import type { SelectedStatement } from './classify.js';
 import type { PageTable, PageTables } from './tables.js';
 import { rebuildFromText } from './fused.js';
@@ -49,9 +50,11 @@ export interface StatementTable {
   pages: number[];
   method: 'docling-pdf' | 'docling-ocr' | 'pdf-words' | 'ocr-words' | 'mixed';
   title: string;
-  /** Rupees per printed unit; null when the statement prints no unit (see `inheritUnits`). */
+  /** Rupees per printed unit; 1 when none is printed or proven, until `inheritUnits`. */
   unitScale: number;
   unitPrinted: boolean;
+  /** No unit is printed and no other statement settles it: read as rupees, and not published (rule U5). */
+  unitAssumed?: boolean;
   columns: StatementColumn[];
   rows: StatementRow[];
   problems: string[];
@@ -298,10 +301,15 @@ export function buildStatementTable(
   // The unit ("Rupees in '000") is printed in the header, the title block, or a body cell of the
   // first row, depending on how the table was drawn.
   const cellTexts = grids.flatMap(({ grid }) => Array.from({ length: Math.min(grid.rows, 4) }, (_, r) => Array.from({ length: grid.cols }, (_, c) => grid.cell(r, c))).flat());
-  const unitText = [...headerTexts, title, ...pageTexts.map((text) => text.text), ...cellTexts].join('\n');
-  // "Rupees (Un-audited) | in '000" -- the unit split across two header cells.
-  const unitScale = unitFromText(unitText) ?? (/\brupees\b[^\n]{0,40}?\n?[^\n]{0,20}?['‘’`]\s*000\b/iu.test(unitText) ? 1_000 : null)
-    ?? unitFromHeaders(headerTexts);
+  // A bare "(Rupees)" counts only above the figures: on the page's text layer, else in the text over the first table.
+  const firstTop = pieces[0]!.table.bbox[1];
+  const firstPage = pieces[0]!.page;
+  const layout = layoutText(firstPage.pageNumber);
+  const above = layout ? linesAboveFigures(layout) : firstPage.texts.filter((text) => text.bbox[1] < firstTop).map((text) => text.text);
+  const printed = printedUnit(headerTexts, title, [...pageTexts.map((text) => text.text), ...cellTexts], above);
+  const proven = unitFromShareCapital(rows);
+  if (proven && printed && proven !== printed) problems.push(`the page prints x${printed}, but its share capital line proves x${proven}`);
+  const unitScale = proven ?? printed;
   const columns = describeColumns(headerTexts, title, kind, filing);
   return { ...base, title, unitScale: unitScale ?? 1, unitPrinted: unitScale !== null, columns, rows };
 }

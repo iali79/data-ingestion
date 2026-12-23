@@ -313,6 +313,8 @@ export async function readAnswerKeys(files: string[]): Promise<AnswerKey> {
 /**
  * Stage 1's view of the pages the note readers use: page kinds from analysis.json, and for native
  * pages their `pdftotext -layout` text from source.pdf (analysis.json keeps only 200 characters).
+ * Where the PDF was not kept, pagetext.json may give the same text by page number, as the evidence
+ * a run delivers does.
  */
 async function replayAnalysis(dir: string): Promise<DocumentAnalysis | null> {
   const saved = await readJson<{ pageCount: number; ms: number; pages: Array<Omit<PageAnalysis, 'text' | 'overlay'> & { head?: string }> }>(path.join(dir, 'analysis.json'));
@@ -323,9 +325,10 @@ async function replayAnalysis(dir: string): Promise<DocumentAnalysis | null> {
   } catch {
     texts = [];
   }
+  const stored = (await readJson<Record<string, string>>(path.join(dir, 'pagetext.json'))) ?? {};
   const pages = saved.pages.map(({ head, ...page }) => ({
     ...page,
-    text: page.kind === 'native' ? texts[page.pageNumber - 1] ?? head ?? '' : '',
+    text: page.kind === 'native' ? texts[page.pageNumber - 1] ?? stored[page.pageNumber] ?? head ?? '' : '',
     overlay: '',
   }));
   return { pageCount: saved.pageCount, ms: saved.ms, pages };
