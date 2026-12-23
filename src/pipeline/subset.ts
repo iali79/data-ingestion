@@ -1,3 +1,4 @@
+import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { runCommand } from '../extraction.js';
 import type { DocumentAnalysis } from './analyse.js';
@@ -35,7 +36,19 @@ export async function subsetPages(pdf: string, analysis: DocumentAnalysis, pageN
       singles.push(single);
     }
     if (singles.length === 1) await runCommand('cp', [singles[0]!, nativePdf]);
-    else await runCommand('pdfunite', [...singles, nativePdf]);
+    else {
+      const united = [...singles, nativePdf];
+      await runCommand('pdfunite', united).catch(async (error: unknown) => {
+        // A filing published with print or edit restrictions opens for anyone but pdfunite will not
+        // join its pages; printed to new files, they join.
+        if (!/encrypted/iu.test(String(error))) throw error;
+        for (const single of singles) {
+          await runCommand('pdftocairo', ['-pdf', single, `${single}.printed`]);
+          await rename(`${single}.printed`, single);
+        }
+        await runCommand('pdfunite', united);
+      });
+    }
   }
 
   const images: PageSubset['images'] = [];

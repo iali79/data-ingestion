@@ -4,7 +4,7 @@ import { compare } from '../src/crosscheck.js';
 import { classifyPages } from '../src/pipeline/classify.js';
 import { needsWholePages } from '../src/pipeline/filing.js';
 import { matchRows, normalizeLabel } from '../src/pipeline/labels.js';
-import { buildStatementTable, describeColumns, expandShortDates, parseFigure, splitSideBySide, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
+import { buildStatementTable, describeColumns, expandShortDates, parseFigure, settleTotalAssets, splitSideBySide, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
 import type { PageTables, TableCell } from '../src/pipeline/tables.js';
 import { fromSidecar } from '../src/pipeline/tables.js';
 import { applyChecks, confirmTotals, valuesFromMatches, type Drop } from '../src/pipeline/validate.js';
@@ -636,6 +636,25 @@ describe('validation', () => {
     const broken = income.map((item) => (item.id === 'g' ? row('g', 'GROSS PROFIT', ['4,331,590']) : item));
     const confirmed = confirmTotals(table(broken));
     expect(confirmed.has('s')).toBe(false);
+  });
+
+  it('gives "Total assets" to the total under it when the arithmetic says the caption slipped (R8)', () => {
+    const slipped = () => [row('n', '', ['300', '280']), row('c', 'Cash and bank balances', ['40', '50']), row('t', 'Total assets', ['90', '70']), row('u', '', ['390', '350'])];
+    const rows = slipped();
+    settleTotalAssets('balance_sheet', rows);
+    expect(rows.map((item) => item.label)).toEqual(['', 'Cash and bank balances', '', 'Total assets']);
+    // The next uncaptioned row is not the sum in the comparative column: nothing moves.
+    const other = slipped();
+    other[3] = row('u', '', ['390', '999']);
+    settleTotalAssets('balance_sheet', other);
+    expect(other[2]!.label).toBe('Total assets');
+  });
+
+  it('delivers nothing from a row with two figures in one cell (R9)', () => {
+    const rows = [row('s', 'Issued, subscribed and paid up capital', ['1,426,305 41,687,547', '46,410,681'])];
+    const drops: Drop[] = [];
+    expect(valuesFromMatches('balance', table(rows), [{ row: rows[0]!, items: ['share_capital'], rule: '' } as never], new Map(), drops)).toEqual([]);
+    expect(drops[0]!.reason).toMatch(/^R9/u);
   });
 
   it('drops the values of a failed identity (I1) and keeps expenses positive (U3)', () => {

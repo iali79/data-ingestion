@@ -89,6 +89,10 @@ export function valuesFromMatches(kind: Statement, table: StatementTable, matche
       continue;
     }
     const row = rows[0]!;
+    if (row.cells.some((cell) => (cell.match(FIGURE) ?? []).length > 1)) {
+      drops.push({ item, reason: 'R9: a cell of the row holds two figures, so which column each belongs to is not known' });
+      continue;
+    }
     for (const column of table.columns) {
       if (!column.kept || !column.periodEnd || column.months === null) continue;
       const raw = row.values[column.index];
@@ -117,6 +121,8 @@ export function valuesFromMatches(kind: Statement, table: StatementTable, matche
   }
   return values;
 }
+
+const FIGURE = /(?<![\d,.])\d{1,3}(?:,\d{3})+(?![\d,])/gu;
 
 /** The printed row as evidence: its label and figures, as on the page. */
 function evidence(row: StatementRow, rule?: string): string {

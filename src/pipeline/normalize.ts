@@ -297,6 +297,7 @@ export function buildStatementTable(
   }
   splitFusedRows(rows, (row) => row.ocr && layoutText(row.page) === null);
   mergeSplitRows(rows, fromText.rebuilt);
+  problems.push(...settleTotalAssets(statement.statementType, rows));
   if (titleExtra.length > 0) title = `${title} ${titleExtra.join(' ')}`.trim();
   // The unit ("Rupees in '000") is printed in the header, the title block, or a body cell of the
   // first row, depending on how the table was drawn.
@@ -312,6 +313,25 @@ export function buildStatementTable(
   const unitScale = proven ?? printed;
   const columns = describeColumns(headerTexts, title, kind, filing);
   return { ...base, title, unitScale: unitScale ?? 1, unitPrinted: unitScale !== null, columns, rows };
+}
+
+/**
+ * Rule R8: "Total assets" beside the current assets' subtotal, with the total itself uncaptioned on
+ * the next row (a caption set a little above its figures; GGL). Moved down only where the
+ * arithmetic settles it in every column: the uncaptioned row is this row plus the uncaptioned
+ * non-current subtotal above. Left alone, the subtotal went out as the company's total assets.
+ */
+export function settleTotalAssets(kind: SelectedStatement['statementType'], rows: StatementRow[]): string[] {
+  const at = kind === 'balance_sheet' ? rows.findIndex((row) => /^total\s+assets$/iu.test(row.label.trim())) : -1;
+  const [captioned, next] = [rows[at], rows[at + 1]];
+  if (!captioned || !next || next.label || next.page !== captioned.page) return [];
+  const adds = (other: StatementRow) =>
+    captioned.values.some((value) => value) &&
+    captioned.values.every((value, index) => value !== null && other.values[index] != null && next.values[index] != null && Math.abs(value + other.values[index]! - next.values[index]!) <= 1);
+  if (!rows.slice(0, at).some((row) => !row.label && adds(row))) return [];
+  next.label = captioned.label;
+  captioned.label = '';
+  return ['"Total assets" was printed beside the current assets subtotal; moved to the total below it (R8)'];
 }
 
 /**
@@ -698,6 +718,8 @@ const HEADER_SEQUENCE = new RegExp(`^(?:${HEADER_TOKEN}[\\s,]*)+$`, 'iu');
 
 /** Which grid column holds labels, which the note references, which values. */
 export function columnLayout(grid: Grid): { label: number; note: number | null; values: number[] } {
+  // The table model can return a table with no columns at all.
+  if (grid.cols === 0) return { label: 0, note: null, values: [] };
   const stats = Array.from({ length: grid.cols }, (_, col) => {
     let figures = 0;
     let notes = 0;
