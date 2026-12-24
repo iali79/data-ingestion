@@ -281,7 +281,28 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
     const items = found.item === 'eps_basic' ? epsItems(label) : [found.item];
     matches.push({ row, items, rule: `label "${label}"` });
   }
-  return { matches, unmatched };
+  const earlier = kind === 'income' ? earlierStages(matches) : [];
+  return { matches: matches.filter((match) => !earlier.includes(match)), unmatched: [...unmatched, ...earlier.map((match) => match.row)] };
+}
+
+/** The caption of the stage an item is defined at, when a statement prints the item at two. */
+const DEFINED_STAGE: Record<string, RegExp> = {
+  revenue: /^net\b|\bnet\)?$/u,
+  profit_before_tax: /\bbefore income tax/u,
+};
+
+/**
+ * Rule R5a: "Sales", less sales tax, "Net sales"; "Profit before taxation", less levies, "Profit
+ * before income tax". Both rows fit the item, which is the last one, so the rows above it are not
+ * the item. Two rows captioned alike stay ambiguous (R5).
+ */
+function earlierStages(matches: Match[]): Match[] {
+  return Object.entries(DEFINED_STAGE).flatMap(([item, stage]) => {
+    const found = matches.filter((match) => match.items.includes(item));
+    const last = found.pop();
+    const defined = (match: Match) => stage.test(normalizeLabel(match.row.label));
+    return last && defined(last) && !found.some(defined) ? found : [];
+  });
 }
 
 function epsItems(label: string): string[] {

@@ -609,3 +609,20 @@ it("reads an insurer's net cash from all activities, a quarter's profit and a ca
   expect(item('income', 'Profit beforeTaxation')).toEqual(['profit_before_tax']);
   expect(item('income', 'General and administration expenses')).toEqual(['admin_expenses']);
 });
+
+describe('an item printed at two stages of the calculation (R5a)', () => {
+  const taken = (captions: string[]) =>
+    matchRows('income', captions.map((caption, index) => row(`r${index}`, caption, [`${900 - index}`, `${800 - index}`]))).matches.map((match) => `${match.row.id}:${match.items.join()}`);
+
+  it('takes net sales under gross sales, and the profit after levies', () => {
+    expect(taken(['SALES', 'Sales tax', 'NET SALES'])).toEqual(['r2:revenue']);
+    expect(taken(['Turnover', 'Net turnover'])).toEqual(['r1:revenue']);
+    expect(taken(['Profit before taxation', 'Levies', 'Profit before income tax'])).toEqual(['r1:levies', 'r2:profit_before_tax']);
+  });
+
+  it('leaves two rows at the same stage ambiguous', () => {
+    expect(taken(['Net sales', 'Net revenue'])).toEqual(['r0:revenue', 'r1:revenue']);
+    expect(taken(['Profit before taxation', 'Profit before taxation'])).toEqual(['r0:profit_before_tax', 'r1:profit_before_tax']);
+    expect(taken(['Net sales', 'Sales'])).toEqual(['r0:revenue', 'r1:revenue']);
+  });
+});
