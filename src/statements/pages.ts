@@ -38,8 +38,9 @@ export const HEADING_LINES = 14;
 export const TITLES: Array<[StatementType, RegExp]> = [
   [
     'income_statement',
+    // OGDC heads one filing "Statement of Financial Profit or Loss".
     // "&" for "and" ("PROFIT & LOSS ACCOUNT"); "profit or loss statement" is the same title reordered.
-    /^(statement\s+of\s+(?:condensed\s+interim\s+)?profit\s+(?:or|and|&)\s+loss|profit\s+(?:or|and|&)\s+loss\s+(?:account|statement)|income\s+statement|statement\s+of\s+income)\b/iu,
+    /^(statement\s+of\s+(?:condensed\s+interim\s+|financial\s+)?profit\s+(?:or|and|&)\s+loss|profit\s+(?:or|and|&)\s+loss\s+(?:account|statement)|income\s+statement|statement\s+of\s+income)\b/iu,
   ],
   // Two title words run together ("FINANCIALPOSITION", "Cashflows") are still the title.
   ['balance_sheet', /^(statement\s+of\s+financial\s*position|balance\s*sheet)\b/iu],

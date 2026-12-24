@@ -5,7 +5,7 @@ import { monthsSince } from '../financials/conventions.js';
 import { linesAboveFigures, printedUnit, unitFromShareCapital } from './units.js';
 import type { SelectedStatement } from './classify.js';
 import type { PageTable, PageTables } from './tables.js';
-import { printedTogether, rebuildFromText, settleCaptions } from './fused.js';
+import { rebuildFromText, settleCaptions, settlePrintedLines } from './fused.js';
 import { placeRows } from './labels.js';
 
 /**
@@ -298,8 +298,9 @@ export function buildStatementTable(
       row.label = fused[2];
     }
   }
+  rows.splice(0, rows.length, ...settlePrintedLines(rows, fromText.rebuilt, layoutText));
   splitFusedRows(rows, (row) => row.ocr && layoutText(row.page) === null);
-  mergeSplitRows(rows, fromText.rebuilt, layoutText);
+  mergeSplitRows(rows, fromText.rebuilt);
   const settled = settleCaptions(rows, layoutText);
   if (settled.length > 0) problems.push(`${settled.length} row(s) given the caption printed on their line (R10): ${settled.map((row) => row.label || '(no caption)').join('; ').slice(0, 200)}`);
   problems.push(...settleSlippedTotals(statement.statementType, rows));
@@ -407,10 +408,9 @@ function captionsOf(label: string, k: number): string[] | null {
  * part of the label and part of the figures ("NET" + "FOREIGN EXCHANGE DIFFERENCES"). Merged only
  * when the two rows' figure cells do not overlap and together fill every column, and the first
  * label is a fragment (at most two words, or ending in a connecting word). The merged row still
- * has to pass the arithmetic checks. Two uncaptioned halves of a total are merged when the text
- * layer prints their figures side by side. Rows rule R4c rebuilt from it are left alone.
+ * has to pass the arithmetic checks. Rows rule R4c rebuilt from it are left alone.
  */
-function mergeSplitRows(rows: StatementRow[], printed: Set<StatementRow>, layoutText: (page: number) => string | null): void {
+function mergeSplitRows(rows: StatementRow[], printed: Set<StatementRow>): void {
   for (let i = 0; i + 1 < rows.length; i++) {
     const [first, second] = [rows[i]!, rows[i + 1]!];
     if (first.page !== second.page || second.headings.length > 0) continue;
@@ -419,9 +419,7 @@ function mergeSplitRows(rows: StatementRow[], printed: Set<StatementRow>, layout
     const words = first.label.split(/\s+/u);
     const fragment = words.length <= 2 || /\b(?:of|the|and|in|at|for|from|to|on|by)$/iu.test(first.label);
     const complementary = first.cells.every((cell, index) => (cell === '') !== (second.cells[index] === ''));
-    if (!complementary) continue;
-    const total = !first.label && !second.label && printedTogether(layoutText(first.page), first.cells.map((cell, index) => cell || second.cells[index]!));
-    if (!total && (!fragment || !first.label || !second.label)) continue;
+    if (!complementary || !fragment || !first.label || !second.label) continue;
     first.label = `${first.label} ${second.label}`.trim();
     first.cells = first.cells.map((cell, index) => cell || second.cells[index]!);
     first.values = first.cells.map(parseFigure);

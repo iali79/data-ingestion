@@ -220,6 +220,7 @@ describe("page classifier: the filer's statements and their basis", () => {
   it('takes a title that leaves out "statement of", but not the bare words', () => {
     expect(selected([page(1, 'Condensed Interim Consolidated Profit or Loss (Unaudited)\n' + income)])).toEqual(['income_statement/consolidated:1']);
     expect(selected([page(1, 'Statement of Condensed Interim Profit or Loss\n' + income)])).toEqual(['income_statement/unknown:1']);
+    expect(selected([page(1, 'Condensed Interim Statement of Financial Profit or Loss [unaudited]\n' + income)])).toEqual(['income_statement/unknown:1']);
     expect(selected([page(1, 'Profit or loss\n' + income)])).toEqual([]);
   });
 

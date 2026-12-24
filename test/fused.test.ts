@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rebuildFromText, settleCaptions } from '../src/pipeline/fused.js';
+import { rebuildFromText, settleCaptions, settlePrintedLines } from '../src/pipeline/fused.js';
 import { buildStatementTable, parseFigure, type StatementRow } from '../src/pipeline/normalize.js';
 import type { PageTables, TableCell } from '../src/pipeline/tables.js';
 
@@ -338,6 +338,22 @@ describe('a row whose caption is printed on another line (R10)', () => {
     const cells = (line: string) => buildStatementTable({ statementType: 'balance_sheet', basis: 'unknown', pages: [1] }, [grid], { periodEnded: '2026-06-30', yearEndMonthDay: '-06-30' }, text(['  Trade debts   9,000   8,000', line])).rows.map((item) => item.cells);
     expect(cells('                9,100   8,100')).toEqual([['9,000', '8,000'], ['9,100', '8,100']]);
     expect(cells('                9,100')).toEqual([['9,000', '8,000'], ['9,100', ''], ['', '8,100']]);
+  });
+
+  it('files the figures of neighbouring rows on the lines the page prints them on, and only there (R4d)', () => {
+    const lines = ['  Current portion of lease liability      14,044    13,022', '                                       4,621,015 4,755,390', '  Contingencies and commitments   13', '  Total equity and liabilities         9,496,843 9,783,850'];
+    const read = (rows: StatementRow[], printed: string[]) => settlePrintedLines(rows, new Set(), text(printed)).map((item) => [item.label, ...item.cells]);
+    const apart = [row('p1.r1', 'Current portion of lease liability', ['14,044', '']), row('p1.r2', '', ['', '13,022']), row('p1.r3', 'Contingencies and commitments', ['', '9,783,850']), row('p1.r4', 'Total equity and liabilities', ['9,496,843', ''])];
+    expect(read(apart, lines)).toEqual([['Current portion of lease liability', '14,044', '13,022'], ['Total equity and liabilities', '9,496,843', '9,783,850']]);
+    const totals = [row('p1.r1', '', ['4,621,015', '4,755,390 9,783,850']), row('p1.r2', '', ['9,496,843', ''])];
+    expect(read(totals, ['   4,621,015   4,755,390', '   9,496,843   9,783,850'])).toEqual([['', '4,621,015', '4,755,390'], ['', '9,496,843', '9,783,850']]);
+    expect(read(totals, ['   4,621,015   9,783,850', '   9,496,843   4,755,390'])).toEqual([['', '4,621,015', '4,755,390 9,783,850'], ['', '9,496,843', '']]);
+    const twice = [row('p1.r1', 'Total assets', ['39,793', '39,329']), row('p1.r2', '', ['18,566', '18,134']), row('p1.r3', '', ['39,793', '']), row('p1.r4', '', ['', '39,329'])];
+    const twiceLines = ['Total assets  39,793  39,329', '  18,566  18,134', 'Total equity and liabilities  39,793  39,329'];
+    expect(read(twice, twiceLines)).toEqual([['Total assets', '39,793', '39,329'], ['', '18,566', '18,134'], ['', '39,793', '39,329']]);
+    expect(read(twice, twiceLines.slice(0, 2))).toEqual(read(twice, []));
+    const wrapped = [row('p1.r1', 'Advances, prepayments and other receivables', ['1,100', '']), row('p1.r2', '', ['', '3,300'])];
+    expect(read(wrapped, ['  Advances, prepayments and', '    other receivables   1,100   3,300'])).toEqual([['Advances, prepayments and other receivables', '1,100', ''], ['', '', '3,300']]);
   });
 
   it("moves the next section's heading off an uncaptioned grand total", () => {

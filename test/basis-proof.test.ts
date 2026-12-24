@@ -610,6 +610,7 @@ describe('grand totals printed without captions, claims first (B5)', () => {
 it("reads an insurer's net cash from all activities, a quarter's profit and a caption with a lost space", () => {
   const item = (kind: Statement, label: string) => matchRows(kind, [row('r', label, ['5', '4'])]).matches.flatMap((match) => match.items);
   expect(item('cash_flow', 'Net cash (used in) / generated from all activities')).toEqual(['net_change_in_cash']);
+  expect(item('cash_flow', 'Net (decrease) / imncrease in cash and cash equivalents')).toEqual(['net_change_in_cash']);
   expect(item('income', 'Profit for the quarter')).toEqual(['profit_after_tax']);
   expect(item('income', 'Profit beforeTaxation')).toEqual(['profit_before_tax']);
   expect(item('income', 'General and administration expenses')).toEqual(['admin_expenses']);

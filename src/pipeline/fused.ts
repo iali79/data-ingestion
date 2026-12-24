@@ -780,7 +780,69 @@ function separateHeadings(row: StatementRow, next: StatementRow | undefined, pri
   return true;
 }
 
-/** Whether these figures are printed side by side on one line of the page's text layer. */
-export function printedTogether(text: string | null, cells: string[]): boolean {
-  return cells.every((cell) => GROUPED.test(cell)) && placesOf((text ?? '').split(/\r?\n/u).map((line) => joinBrackets(tokens(line))), cells.map(bare)).length === 1;
+/** The most neighbouring rows read together as the pieces of whole printed lines (rule R4d). */
+const MAX_PIECES = 3;
+
+/**
+ * Rule R4d: printed lines whose figures the table model filed in the wrong rows: one line's figures
+ * a row apart (SEARL: "Contingencies and commitments" holding the prior year's grand total), or two
+ * totals in one cell (POL). The rows' figures, read down each column, are the lines' figures when
+ * every line so made is printed, side by side, on exactly one line of the page; the captions are then
+ * the ones printed there, each of them read whole by the table model (a wrapped caption shows only
+ * its last words beside its figures). A caption printed with no figures of its own is no row. Figures
+ * printed twice (total assets, and total equity and liabilities) are the first line below the rows
+ * already passed (OLPL).
+ */
+export function settlePrintedLines(rows: StatementRow[], printed: Set<StatementRow>, layoutText: (page: number) => string | null): StatementRow[] {
+  const out: StatementRow[] = [];
+  const pages = new Map<number, Token[][]>();
+  const linesOf = (page: number) => {
+    if (!pages.has(page)) pages.set(page, (layoutText(page) ?? '').split(/\r?\n/u).map((line) => joinBrackets(tokens(line))));
+    return pages.get(page)!;
+  };
+  let page = -1;
+  let passed = -1;
+  for (let start = 0; start < rows.length; ) {
+    const lines = linesOf(rows[start]!.page);
+    if (rows[start]!.page !== page) [page, passed] = [rows[start]!.page, -1];
+    let made: StatementRow[] | null = null;
+    let taken = 1;
+    for (; taken <= MAX_PIECES && !made; taken++) {
+      const pieces = rows.slice(start, start + taken);
+      if (pieces.length < taken || pieces.some((row) => row.page !== pieces[0]!.page || printed.has(row))) break;
+      if (!pieces.every((row) => isFused(row) || row.cells.some((cell) => cell === ''))) break;
+      made = printedLines(pieces, lines, passed);
+    }
+    out.push(...(made ?? [rows[start]!]));
+    const last = out.at(-1)!.cells;
+    const places = last.length > 1 && last.every((cell) => GROUPED.test(cell)) ? placesOf(lines, last.map(bare)).filter(({ index }) => index > passed) : [];
+    if (made ? places.length > 0 : places.length === 1) passed = places[0]!.index;
+    start += made ? taken - 1 : 1;
+  }
+  return out;
+}
+
+function printedLines(pieces: StatementRow[], lines: Token[][], passed: number): StatementRow[] | null {
+  const first = pieces[0]!;
+  const columns = first.cells.map((_, column) => pieces.flatMap((row) => row.cells[column]!.split(/\s+/u).filter(Boolean)));
+  const count = columns[0]?.length ?? 0;
+  if (columns.length < 2 || count === 0 || columns.some((column) => column.length !== count || !column.every((figure) => GROUPED.test(figure)))) return null;
+  const made: StatementRow[] = [];
+  let above = passed;
+  for (let j = 0; j < count; j++) {
+    const cells = columns.map((column) => column[j]!);
+    const printedAt = placesOf(lines, cells.map(bare));
+    const places = printedAt.length > 1 ? printedAt.filter(({ index }) => index > above) : printedAt;
+    if (places.length !== 1 || places[0]!.index <= above) return null;
+    const { index, at } = places[0]!;
+    above = index;
+    const before = lines[index]!.slice(0, at);
+    const note = isNoteToken(before.at(-1)?.text ?? '') ? before.pop()!.text : null;
+    const label = before.map((token) => token.text).join(' ');
+    // Two uncaptioned halves of one total stay uncaptioned: the printed caption may be a wrapped one's tail.
+    const uncaptioned = count === 1 && pieces.every((row) => row.label === '');
+    if (!uncaptioned && !pieces.some((row) => wordsEqual(words(row.label), words(label)))) return null;
+    made.push({ ...first, id: j === 0 ? first.id : `${first.id}${String.fromCharCode(97 + j)}`, label: uncaptioned ? '' : label, cells, values: cells.map(parseFigure), note, headings: j === 0 ? pieces.flatMap((row) => row.headings) : [] });
+  }
+  return made;
 }
