@@ -4,7 +4,7 @@ import { diagnoseFiling, type FilingDiagnosis } from './diagnosis.js';
 import { diagnosisReport } from './diagnosis-report.js';
 import type { PeriodFigures } from './financials/derive.js';
 import { financialsPayload } from './financials/payload.js';
-import { downloadDocument } from './extraction.js';
+import { downloadFiling } from './financials/task.js';
 import { extractFilingFinancials, type FilingResult } from './pipeline/filing.js';
 import { countFigures, format, scorePeriods, type AnswerKey, type Score } from './score.js';
 
@@ -121,8 +121,7 @@ async function obtainPdf(url: string, id: string, workDir: string): Promise<stri
     const buffer = await readFile(cached).catch(() => null);
     if (buffer && buffer.subarray(0, 4).toString('ascii') === '%PDF') return cached;
   }
-  const { buffer } = await downloadDocument(url);
-  if (buffer.subarray(0, 4).toString('ascii') !== '%PDF') throw new Error('document is not a PDF');
+  const buffer = await downloadFiling(url);
   const file = cached ?? path.join(workDir, 'source.pdf');
   if (cacheDir) await mkdir(cacheDir, { recursive: true });
   await writeFile(file, buffer);
