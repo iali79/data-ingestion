@@ -731,8 +731,10 @@ export function toGrid(table: PageTable): Grid {
     const rest = other[r]!;
     // The one other cell may be the statement's title and dating line ("BALANCE SHEET AS AT
     // DECEMBER 31, 2023") that the table model put in the label column's header cell.
-    headerRow[r] = rest.length === 0 || (headerCount[r]! > 0 && rest.length === 1 && (!/\d/u.test(rest[0]!.text) || DATING_LINE.test(rest[0]!.text)));
+    headerRow[r] = rest.length === 0 || (headerCount[r]! > 0 && rest.length === 1 && (!/\d/u.test(rest[0]!.text) || DATING_LINE.test(rest[0]!.text) || UNIT_CELL.test(rest[0]!.text)));
   }
+  // The statement's title in a row of its own above the row of dates (GCWL).
+  if (headerCount[0] === 0 && other[0]?.length === 1 && !/\d/u.test(other[0][0]!.text) && headerRow[1] && headerCount[1]! > 1) headerRow[0] = true;
   let bodyStart = 0;
   while (bodyStart < table.rows && (headerRow[bodyStart] || !filled[bodyStart])) bodyStart++;
   const leading = (col: number): string[] =>
@@ -779,6 +781,8 @@ export function toGrid(table: PageTable): Grid {
   return { rows: table.rows, cols: table.cols, bodyStart, cell: (row, col) => matrix[row]?.[col] ?? '', header, leading, valueHeaders };
 }
 
+/** "(Rupees in '000')" beside the years, unflagged (CRTM): the years would be read as the first line's figures. */
+const UNIT_CELL = /^\W*(?:rupees|rs|pkr)\W+in\W+(?:0{3}|thousands?|millions?)\W*$/iu;
 const YEAR = /(?<![\d,.])(?:19|20)\d{2}(?![\d,.])/u;
 const GROUPED_FIGURE = /^\(?-?\d{1,3}(?:,\d{3})+(?:\.\d+)?\)?$/u;
 const YEARS = /(?<![\d,.])(?:19|20)\d{2}(?![\d,.])/gu;
@@ -832,8 +836,8 @@ export function describeColumns(
   kind: Statement,
   filing: FilingPeriod,
 ): StatementColumn[] {
-  headers = headers.map(expandShortDates);
   title = expandShortDates(title);
+  headers = undatedPair(headers.map(expandShortDates), title, kind, filing) ?? headers.map(expandShortDates);
   const titleDate = monthDay(title);
   const titlePhrase = PERIOD_PHRASE.exec(title);
   const titleMonths = titlePhrase && /year\s+ended/iu.test(titlePhrase[0]) && !/quarter|months|half/iu.test(title) ? 12 : null;
@@ -897,6 +901,20 @@ export function describeColumns(
     }
   }
   return columns;
+}
+
+/**
+ * C23: two value columns whose headers lost every date (a scan's shaded heading row) are the filing's own
+ * year and the one before, latest first, when the title dates the statement in the filing's year. An
+ * interim balance sheet compares with a year-end the title does not print, so it is left undated.
+ */
+function undatedPair(headers: string[], title: string, kind: Statement, filing: FilingPeriod): string[] | null {
+  const annual = filing.annual ?? /^\d{4}$/u.test(filing.periodEnded ?? '');
+  if (headers.length !== 2 || headers.some((header) => /\d/u.test(header.replace(/\b000\b/gu, ''))) || (kind === 'balance' && !annual)) return null;
+  const years = new Set(title.match(YEARS));
+  const [year] = years;
+  if (years.size !== 1 || !monthDay(title) || year !== filing.periodEnded?.slice(0, 4)) return null;
+  return headers.map((header, index) => `${header} ${Number(year) - index}`.trim());
 }
 
 /**

@@ -209,3 +209,25 @@ it('reads captions whose font lost its "ti" ligature', () => {
 it.each(["Shareholder's Equity", "Shareholders' equity"])('reads "%s" as the equity total', (label) => {
   expect(items('balance', [row('Reserves', ['300'], ['EQUITY AND LIABILITIES']), row(label, ['300'])])).toMatchObject({ shareholders_equity: 300 });
 });
+
+describe('two columns whose headings lost their dates', () => {
+  const dated = (title: string, kind: 'balance' | 'income', periodEnded: string) => describeColumns(['Note', "Rupees in '000"], title, kind, { periodEnded }).map((column) => (column.kept ? column.periodEnd : null));
+
+  it('are the title\'s year and the one before', () => {
+    expect(dated('STATEMENT OF FINANCIAL POSITION AS AT JUNE 30, 2026', 'balance', '2026')).toEqual(['2026-06-30', '2025-06-30']);
+    expect(dated('STATEMENT OF PROFIT OR LOSS FOR THE THREE MONTHS ENDED SEPTEMBER 30, 2026', 'income', '2026-09-30')).toEqual(['2026-09-30', '2025-09-30']);
+  });
+
+  it('stay undated on an interim balance sheet, or under another year\'s title', () => {
+    expect(dated('STATEMENT OF FINANCIAL POSITION AS AT SEPTEMBER 30, 2026', 'balance', '2026-09-30')).toEqual([null, null]);
+    expect(dated('STATEMENT OF FINANCIAL POSITION AS AT JUNE 30, 2025', 'balance', '2026')).toEqual([null, null]);
+  });
+});
+
+it.each([[["(Rupees in '000')", '2026', '2025']], [['STATEMENT OF FINANCIAL POSITION', '', ''], ['AS AT JUNE 30, 2026', 'June 30, 2026', 'June 30, 2025']]])('reads the years above the first line as headings: %j', (...heading) => {
+  const lines = [...heading, ['Reserves', '400,000', '300,000'], ['Trade payables', '200,000', '100,000'], ['Total', '600,000', '400,000']];
+  const cells = lines.flatMap((line, r) => line.flatMap((text, col) => (text ? [{ row: r, col, rowSpan: 1, colSpan: 1, text, columnHeader: false, rowHeader: false, rowSection: false }] : [])));
+  const page: PageTables = { pageNumber: 1, method: 'docling-ocr', width: 595, height: 842, texts: [], tables: [{ bbox: [0, 0, 500, 500], rows: lines.length, cols: 3, cells }] };
+  const table = buildStatementTable({ statementType: 'balance_sheet', basis: 'unknown', pages: [1] }, [page], { periodEnded: '2026', fiscalYearEnd: '-06-30' });
+  expect([table.rows.length, table.columns.map((column) => column.periodEnd)]).toEqual([3, ['2026-06-30', '2025-06-30']]);
+});
