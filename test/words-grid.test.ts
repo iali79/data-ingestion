@@ -131,6 +131,12 @@ describe('words grid (rule T2)', () => {
     expect(wordsGrid({ width: 612, height: 792, words: drifting }).tables).toEqual([]);
   });
 
+  it('reads lines set so close that their boxes overlap by a third, above a signature rule', () => {
+    const tight = balanceSheet.map((word) => ({ ...word, yMin: word.yMin - 5 }));
+    const signed = [0, 1, 2].flatMap((n) => [...left('-sd-', 60 + n * 100, 360), { ...left('__________', 60 + n * 100, 361)[0]! }]);
+    expect(wordsGrid({ ...page, words: [...tight, ...signed] }).tables).toHaveLength(1);
+  });
+
   it('refuses a page with two text layers printed over one another', () => {
     // A template page under this page's words: its captions printed again a point or two off.
     const shifted = balanceSheet.filter((word) => word.yMax >= 145 && !/\d/u.test(word.text)).map((word) => ({ ...word, xMin: word.xMin + 1.5, xMax: word.xMax + 1.5, yMin: word.yMin + 1, yMax: word.yMax + 1 }));

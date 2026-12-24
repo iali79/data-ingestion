@@ -6,7 +6,7 @@ import { linesAboveFigures, printedUnit, unitFromShareCapital } from './units.js
 import type { SelectedStatement } from './classify.js';
 import type { PageTable, PageTables } from './tables.js';
 import { rebuildFromText, SECTION_HEADING, settleCaptions, settlePrintedLines } from './fused.js';
-import { placeRows } from './labels.js';
+import { normalizeLabel, placeRows, sameTotals } from './labels.js';
 
 /**
  * Stage 5a -- a statement's table(s) as rows and dated value columns.
@@ -277,6 +277,8 @@ export function buildStatementTable(
         label = '';
         cells = cells.map((cell) => cell.replace(/^[-–—:.]+\s+(?=[\d(])/u, '').replace(/(?<=\d) (?=,\d{3})/gu, ''));
       }
+      // "Total" alone names no side (FSWL): an uncaptioned total.
+      if (kind === 'balance' && /^(?:grand )?total$/iu.test(label)) label = '';
       const note = layout.note === null ? null : clean(grid.cell(r, layout.note)) || null;
       const values = cells.map(parseFigure);
       // No figure anywhere on the row ("ASSETS   (Un-audited)   (Audited)"): a heading.
@@ -366,7 +368,48 @@ function captionFromAbove(row: StatementRow, layout: string): void {
  * subtotal went out as the company's total.
  */
 export function settleSlippedTotals(kind: SelectedStatement['statementType'], rows: StatementRow[]): string[] {
-  return kind === 'balance_sheet' ? ['assets', 'liabilities'].flatMap((side) => settleSlippedTotal(side, rows)) : [];
+  return kind === 'balance_sheet' ? [...['assets', 'liabilities'].flatMap((side) => settleSlippedTotal(side, rows)), ...settleSlippedEquity(rows), ...settleGrandTotal(rows)] : [];
+}
+
+/**
+ * Rule R8 for equity: AHL sets "Total equity" beside the unappropriated profits, whose own caption is
+ * the figureless line above it. The uncaptioned next row is the total when it is this row plus one
+ * earlier line in every column.
+ */
+function settleSlippedEquity(rows: StatementRow[]): string[] {
+  const at = rows.findIndex((row) => normalizeLabel(row.label) === 'total equity');
+  const [captioned, next] = [rows[at], rows[at + 1]];
+  if (!captioned || !next || next.label || next.page !== captioned.page) return [];
+  const adds = (other: StatementRow) => captioned.values.every((value, index) => value !== null && !!other.values[index] && next.values[index] != null && Math.abs(value + other.values[index]! - next.values[index]!) <= 1);
+  if (!rows.slice(0, at).some(adds)) return [];
+  next.label = captioned.label;
+  captioned.label = captioned.headings.at(-1) ?? '';
+  captioned.headings = captioned.headings.slice(0, -1);
+  return ['"Total equity" was printed beside its last part; moved to the total below it (R8)'];
+}
+
+/**
+ * Rule R16: total assets tell which line closes the claims side when its caption does not. DADX's
+ * "Total equity and liabilities" is read beside the current liabilities' subtotal, with the grand
+ * total uncaptioned on the next row; PINL captions the grand total "Total liabilities".
+ */
+function settleGrandTotal(rows: StatementRow[]): string[] {
+  const find = (caption: RegExp) => rows.findIndex((row) => caption.test(normalizeLabel(row.label)));
+  const assets = rows[find(/^total assets$/u)];
+  if (!assets) return [];
+  const at = find(/^total equity and liabilities$/u);
+  const [captioned, next] = [rows[at], rows[at + 1]];
+  if (captioned && next && !next.label && next.page === captioned.page && sameTotals(next, assets) && !sameTotals(captioned, assets)) {
+    next.label = captioned.label;
+    captioned.label = '';
+    return ['"Total equity and liabilities" was printed beside a subtotal; moved to the total below it (R16)'];
+  }
+  const misnamed = rows[find(/^total liabilities$/u)];
+  if (at < 0 && misnamed && sameTotals(misnamed, assets)) {
+    misnamed.label = '';
+    return ['"Total liabilities" is the total of equity and liabilities: it equals total assets (R16)'];
+  }
+  return [];
 }
 
 function settleSlippedTotal(side: string, rows: StatementRow[]): string[] {

@@ -695,6 +695,29 @@ describe('validation', () => {
     expect(bank(['120', '-'])).toContain('lease_liabilities_non_current');
   });
 
+  it('moves "Total equity" off the last part of equity, which takes the caption above it (R8)', () => {
+    const labels = (total: string[]) => {
+      const rows = [row('c', 'Paid-up capital', ['653', '653']), row('p', 'Total equity', ['1,252', '1,796'], ['Revenue reserves', 'Unappropriated profits']), row('t', '', total)];
+      settleSlippedTotals('balance_sheet', rows);
+      return rows.slice(1).map((item) => item.label);
+    };
+    expect(labels(['1,905', '2,449'])).toEqual(['Unappropriated profits', 'Total equity']);
+    expect(labels(['1,905', '9,449'])).toEqual(['Total equity', '']);
+  });
+
+  it('settles the caption of the claims total by total assets (R16)', () => {
+    const labels = (captions: Array<[string, string[]]>) => {
+      const rows = [row('a', 'TOTAL ASSETS', ['973', '873']), ...captions.map(([label, cells], i) => row(`c${i}`, label, cells))];
+      settleSlippedTotals('balance_sheet', rows);
+      return rows.slice(1).map((item) => item.label);
+    };
+    expect(labels([['TOTAL EQUITY AND LIABILITIES', ['540', '437']], ['', ['972', '873']]])).toEqual(['', 'TOTAL EQUITY AND LIABILITIES']);
+    expect(labels([['TOTAL EQUITY AND LIABILITIES', ['973', '873']], ['', ['973', '873']]])).toEqual(['TOTAL EQUITY AND LIABILITIES', '']);
+    expect(labels([['TOTAL EQUITY AND LIABILITIES', ['540', '437']], ['', ['972', '800']]])).toEqual(['TOTAL EQUITY AND LIABILITIES', '']);
+    expect(labels([['', ['400', '300']], ['Total Liabilities', ['973', '873']]])).toEqual(['', '']);
+    expect(labels([['', ['400', '300']], ['Total Liabilities', ['573', '573']]])).toEqual(['', 'Total Liabilities']);
+  });
+
   it('gives "Total assets" to the total under it when the arithmetic says the caption slipped (R8)', () => {
     const slipped = () => [row('n', '', ['300', '280']), row('c', 'Cash and bank balances', ['40', '50']), row('t', 'Total assets', ['90', '70']), row('u', '', ['390', '350'])];
     const rows = slipped();
@@ -849,7 +872,7 @@ describe('validation', () => {
   });
 
   it('confirms EPS when every column implies the same share count (E1), and not otherwise', () => {
-    const run = (eps: [string, string]) => {
+    const run = (eps: [string, string], capital?: string) => {
       const rows = [
         row('b', 'Profit before taxation', ['1,000', '800']),
         row('t', 'Taxation', ['(300)', '(240)']),
@@ -861,12 +884,20 @@ describe('validation', () => {
         { index: 1, header: '2022', periodEnd: '2022-12-31', months: 12, kept: true },
       ] };
       const drops: Drop[] = [];
-      return applyChecks(valuesFromMatches('income', t, matchRows('income', rows).matches, new Map(), drops), [t], drops).filter((value) => value.key === 'eps_basic');
+      const income = valuesFromMatches('income', t, matchRows('income', rows).matches, new Map(), drops);
+      if (!capital) return applyChecks(income, [t], drops).filter((value) => value.key === 'eps_basic');
+      const equity = [row('c', 'Share capital', [capital], ['SHARE CAPITAL AND RESERVES']), row('r', 'Reserves', ['500']), row('s', '', [String(Number(capital.replace(',', '')) + 500)])];
+      const sheet = table(equity, 'balance_sheet');
+      const balance = valuesFromMatches('balance', sheet, matchRows('balance', equity).matches, confirmTotals(sheet), drops).map((value) => ({ ...value, cell: value.cell && { ...value.cell, table: 1 } }));
+      return applyChecks([...income, ...balance], [t, sheet], drops).filter((value) => value.key === 'eps_basic');
     };
     // 700,000 / 7.00 = 100,000 shares and 560,000 / 5.60 = 100,000 shares.
     expect(run(['7.00', '5.60']).map((value) => value.checks)).toEqual([['E1 same share count in every column'], ['E1 same share count in every column']]);
     // 5.60 misread as 8.60: the columns no longer agree, so neither EPS is delivered.
     expect(run(['7.00', '8.60'])).toEqual([]);
+    // E2: 1,000,000 of paid-up capital is 100,000 shares, which settles which of the two was misread.
+    expect(run(['7.00', '8.60'], '1,000').map((value) => [value.value, value.checks])).toEqual([[7, ['E2 profit over paid-up shares']]]);
+    expect(run(['7.00', '8.60'], '2,000')).toEqual([]);
   });
 
   it('drops negative sale proceeds, a misprint or a shifted row (U4)', () => {

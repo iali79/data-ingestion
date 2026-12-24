@@ -115,6 +115,19 @@ const CLOSING: Record<StatementType, RegExp> = {
   cash_flow: /\bcash\s+and\s+cash\s+equivalents\s+at\s+(?:the\s+)?end\b|\bend\s+of\s+the\s+(?:year|period|quarter)\b/iu,
 };
 
+/** "Current liabilities", not "Non-current liabilities". */
+const CURRENT_LIABILITIES = /(?<!non[-\s]*)\bcurrent\s+liabilities\b/iu;
+
+/**
+ * Whether the page prints the statement's last captions. On a balance sheet "EQUITY AND LIABILITIES"
+ * is also the heading the claims side opens with, so it closes the sheet only with figures beside
+ * it, or above current liabilities that end in a total with no caption.
+ */
+function closes(type: StatementType, text: string): boolean {
+  if (type !== 'balance_sheet') return CLOSING[type].test(text);
+  return text.split('\n').some((line) => CLOSING.balance_sheet.test(line) && figureLines(line) > 0) || (CLOSING.balance_sheet.test(text) && CURRENT_LIABILITIES.test(text));
+}
+
 /** The assets side of a balance sheet: its totals, or a bank's bare "ASSETS" heading. */
 const ASSETS_SIDE = /\b(?:total|non[-\s]?current|current)\s+assets\b|^\s*assets\s*$/imu;
 
@@ -309,6 +322,9 @@ export function classifyPages(document: DocumentAnalysis): Classification {
     }
     const figures = figureLines(text);
     const offsets = page.kind === 'native' ? titleOffsets(page.text) : [];
+    // ISIL prints a balance sheet over a spread with its title on both halves: one statement, not two side by side.
+    const spread = (type: StatementType) => type !== 'income_statement' && offsets.every((item) => item.type === type) && new Set(titles.map((item) => item.basis)).size === 1;
+    const columnsOf = (type: StatementType) => (offsets.length > 1 && !spread(type) ? sideBySideColumns(offsets, type) : undefined);
     for (const { type, basis: titleBasis, text: title } of titles) {
       const signals = basisSignals({ title: titleBasis, line: lineBasis, banner: bannerBasis, text });
       // A page that prints no basis in its heading but names one in its closing sentence is that basis's.
@@ -334,12 +350,13 @@ export function classifyPages(document: DocumentAnalysis): Classification {
           const pages = [page.pageNumber];
           const next = analysis.pages[index + 1];
           if (titles.length === 1 && next && continuesOnto(type, page, next)) pages.push(next.pageNumber);
-          alternates.push({ statementType: type, basis, pages, signals, ...(offsets.length > 1 ? { columns: sideBySideColumns(offsets, type) } : {}) });
+          const columns = columnsOf(type);
+          alternates.push({ statementType: type, basis, pages, signals, ...(columns ? { columns } : {}) });
         }
         continue;
       }
       // Beside another statement on the same heading line (read or not -- changes in equity, notes).
-      const columns = offsets.length > 1 ? sideBySideColumns(offsets, type) : undefined;
+      const columns = columnsOf(type);
       const pages = [page.pageNumber];
       const next = analysis.pages[index + 1];
       if (titles.length === 1 && next && continuesOnto(type, page, next)) {
@@ -423,7 +440,7 @@ const OPENING: Partial<Record<StatementType, RegExp>> = {
 /** The same title over the lines that close the statement (MFL's financing section, JSGCL's liabilities). */
 function closesOverleaf(type: StatementType, page: string, next: string): boolean {
   const opening = OPENING[type];
-  return !!opening && opening.test(page) && !CLOSING[type].test(page) && !opening.test(next) && CLOSING[type].test(next) && figureLines(next) >= 2;
+  return !!opening && opening.test(page) && !closes(type, page) && !opening.test(next) && closes(type, next) && figureLines(next) >= 2;
 }
 
 /**
@@ -451,7 +468,7 @@ function continuesOnto(type: StatementType, page: PageAnalysis, next: PageAnalys
   if (page.kind === 'native') {
     // A balance sheet may print equity and liabilities first (OGDC): "Total liabilities" closes it
     // only once the assets side has been printed too.
-    const closed = CLOSING[type].test(pageText) && (type !== 'balance_sheet' || ASSETS_SIDE.test(pageText));
+    const closed = closes(type, pageText) && (type !== 'balance_sheet' || ASSETS_SIDE.test(pageText));
     // A cash flow's last lines alone on the next page (ASHT: the net change and the closing cash).
     const ending = type === 'cash_flow' && CLOSING[type].test(nextText) && figureLines(nextText) >= 2;
     return !closed && (ending || figureLines(nextText) >= MIN_FIGURE_LINES) && ANCHORS[type].some((anchor) => anchor.test(nextText));

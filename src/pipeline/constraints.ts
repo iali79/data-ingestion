@@ -572,6 +572,10 @@ function identities(context: Context): Constraint[] {
       // B3: total equity = equity attributable to owners + non-controlling interests.
       if (all('total_equity', 'shareholders_equity', 'minority_interest')) {
         constraints.push(constraint('B3', `B3 ${period}`, "owners' equity + non-controlling interests = total equity", [t('shareholders_equity', 1), t('minority_interest', 1), t('total_equity', -1)]));
+      } else if (all('total_equity', 'shareholders_equity')) {
+        const items = ['shareholders_equity', 'total_equity'];
+        const beside = context.tables[get('total_equity').cell!.table]!.rows.some((row) => /non[- ]?controlling|minority/u.test(normalizeLabel(row.label)));
+        constraints.push(constraint('B3', `B3 ${period}`, "owners' equity = total equity, no other interest being printed", [t('shareholders_equity', 1), t('total_equity', -1)], { advisory: beside || loose(items, 'total_equity') }));
       }
       // B1: total assets = total equity + total liabilities. Equity is total equity; or, without
       // it, owners' equity plus non-controlling interests (owners' equity alone when no
@@ -695,14 +699,17 @@ function netCurrentAssetsLayout(context: Context, table: StatementTable, index: 
   const parts = [['total_non_current_assets', 1], ['total_current_assets', 1], ['total_current_liabilities', -1], ['total_non_current_liabilities', -1]] as const;
   const equity = table.rows.findLast((row, at) => at > net && row.values.some((value) => !!value));
   if (!equity || normalizeLabel(equity.label)) return [];
+  const placed = placeRows(table.rows);
   return table.columns.filter((column) => column.kept).flatMap((column) => {
     const group = context.groups.get(groupKey('balance', column.periodEnd!, 0, table.basis));
-    const found = parts.map(([item, sign]) => ({ value: group?.get(item), sign }));
-    if (!found.every(({ value }) => value?.cell?.table === index) || [table.rows[net]!, equity].some((row) => !hasValue(row, column.index))) return [];
+    // RMPL prints the non-current liabilities line by line, with no subtotal: every line is a part.
+    const lines = group?.has('total_non_current_liabilities') ? [] : table.rows.slice(0, net).filter((row) => placed.get(row.id)?.under === 'non_current_liabilities');
+    const found = parts.filter(([item]) => item !== 'total_non_current_liabilities' || lines.length === 0).map(([item, sign]) => ({ value: group?.get(item), sign }));
+    if (!found.every(({ value }) => value?.cell?.table === index) || lines.some((row) => !normalizeLabel(row.label)) || [table.rows[net]!, equity, ...lines].some((row) => !hasValue(row, column.index))) return [];
     const term = (row: StatementRow, sign: 1 | -1): Term => ({ cell: { table: index, row: row.id, column: column.index }, sign, scale: table.unitScale });
     const id = `t${index} c${column.index}`;
     return [
-      constraint('B6', `B6 ${id}`, 'non-current assets + current assets - liabilities = net assets', [...found.map(({ value, sign }) => context.term(value!, sign)), term(table.rows[net]!, -1)]),
+      constraint('B6', `B6 ${id}`, 'non-current assets + current assets - liabilities = net assets', [...found.map(({ value, sign }) => context.term(value!, sign)), ...lines.map((row) => term(row, -1)), term(table.rows[net]!, -1)]),
       constraint('B7', `B7 ${id}`, 'net assets = equity', [term(table.rows[net]!, 1), term(equity, -1)]),
     ];
   });

@@ -667,12 +667,12 @@ describe('a caption the table reader lost (R11)', () => {
 });
 
 describe('a balance sheet that ends in net assets (B6, B7)', () => {
-  const sheet = (net: string) => [table('balance_sheet', 'unknown', [
+  const sheet = (net: string, subtotal = true) => [table('balance_sheet', 'unknown', [
     row('n1', 'Property, plant and equipment', ['700', '600'], ['NON-CURRENT ASSETS']), row('n2', 'Long term deposits', ['50', '50']), row('n3', '', ['750', '650']),
     row('c1', 'Trade debts', ['300', '200'], ['CURRENT ASSETS']), row('c2', 'Cash and bank balances', ['100', '100']), row('c3', '', ['400', '300']),
     row('l1', 'Trade and other payables', ['200', '150'], ['CURRENT LIABILITIES']), row('l2', 'Unclaimed dividend', ['50', '50']), row('l3', '', ['250', '200']),
     row('w', 'Net current assets', ['150', '100']),
-    row('m1', 'Deferred taxation', ['60', '40'], ['NON-CURRENT LIABILITIES']), row('m2', 'Lease liabilities', ['40', '10']), row('m3', '', ['100', '50']),
+    row('m1', 'Deferred taxation', ['60', '40'], ['NON-CURRENT LIABILITIES']), row('m2', 'Lease liabilities', ['40', '10']), ...(subtotal ? [row('m3', '', ['100', '50'])] : []),
     row('na', 'Net assets', [net, '700']),
     row('e1', 'Share capital', ['500', '500'], ['SHARE CAPITAL AND RESERVES']), row('e2', 'Reserves', ['300', '200']), row('e3', '', ['800', '700']),
   ], [])];
@@ -681,8 +681,12 @@ describe('a balance sheet that ends in net assets (B6, B7)', () => {
     expect(prove(sheet('800')).kept).toEqual(new Set(['balance|unknown']));
   });
 
-  it('is not when the net assets are another figure', () => {
-    expect(prove(sheet('880')).unproven.map((item) => item.reason).join()).toContain('BA5');
+  it('is published when the non-current liabilities have no subtotal, each line taken by itself', () => {
+    expect(prove(sheet('800', false)).kept).toEqual(new Set(['balance|unknown']));
+  });
+
+  it.each([true, false])('is not when the net assets are another figure (subtotal printed: %s)', (subtotal) => {
+    expect(prove(sheet('880', subtotal)).unproven.map((item) => item.reason).join()).toContain('BA5');
   });
 });
 

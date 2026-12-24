@@ -494,9 +494,12 @@ export function wordsGrid(page: WordsPage): WordsGrid {
   return { tables: out, texts };
 }
 
-/** Words whose boxes cover a large part of one another: more than a stray accent or underline. */
+/**
+ * Words whose boxes cover half of one another: more than a stray accent. Closely set lines overlap
+ * by a third, since a box is as tall as the font, not the letters; a signature's rule is no word.
+ */
 function overprinted(words: Word[]): boolean {
-  const sorted = [...words].sort((a, b) => a.yMin - b.yMin);
+  const sorted = words.filter((word) => /[\p{L}\p{N}]/u.test(word.text)).sort((a, b) => a.yMin - b.yMin);
   let overlaps = 0;
   for (let i = 0; i < sorted.length; i++) {
     const a = sorted[i]!;
@@ -506,7 +509,7 @@ function overprinted(words: Word[]): boolean {
       const height = Math.min(a.yMax, b.yMax) - Math.max(a.yMin, b.yMin);
       if (width <= 0 || height <= 0) continue;
       const smaller = Math.min((a.xMax - a.xMin) * (a.yMax - a.yMin), (b.xMax - b.xMin) * (b.yMax - b.yMin));
-      if (width * height > 0.3 * smaller && ++overlaps >= 3) return true;
+      if (width * height > 0.5 * smaller && ++overlaps >= 3) return true;
     }
   }
   return false;

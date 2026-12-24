@@ -71,7 +71,7 @@ const CASH_HELD = 'cash (?:and|&) (?:cash equivalents?|bank balances?)';
  * either. "Net cash used in other operating activities" is a sub-line and does not match.
  */
 const FLOW_VERB = String.raw`\(? ?(?:generated|used in|from|inflow(?: from)?|outflow(?: from)?)\)?(?: from)?`;
-const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp => new RegExp(String.raw`^(?:(?:net|total) cash ?(?:flows? ?)?|net )${FLOW_VERB}(?: ?/ ?${FLOW_VERB})? ${section} activities$`, 'u');
+const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp => new RegExp(String.raw`^(?:(?:net|total) cash ?(?:flows? ?)?|net )${FLOW_VERB}(?: ?/ ?${FLOW_VERB})? (?:all )?${section} activities$`, 'u');
 
 /** A section's total printed without "net" ("Cash provided by operating activities"): only where it closes the section (closingTotals). */
 const PLAIN_SECTION_TOTAL = /^cash (?:flows? )?(?:provided|generated|used|from|\(?used)\)?.* (operating|investing|financing) activities$/u;
@@ -79,7 +79,7 @@ const PLAIN_SECTION_TOTAL = /^cash (?:flows? )?(?:provided|generated|used|from|\
 const RISE = String.raw`\(?(?:i\p{L}{1,4}cr\p{L}{2,6}|decr\p{L}{2,6})(?: in ?)?\)?`;
 /** The wordings are loose because the line is only published when it bridges opening and closing cash (F5) or adds up the sections (F4). */
 const NET_CHANGE = new RegExp(
-  String.raw`^net cash (?:flows? )?(?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)+ ?(?:from )?all activities$|` +
+  String.raw`^net cash (?:flows? )?(?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)* ?(?:from )?all activities$|` +
   String.raw`^(?:n[eo]t )?(?:${RISE}(?: ?[/il|]? ?${RISE})?|change) ?(?:in|from)? ?${CASH_HELD}(?: (?:for|during) the (?:year|period|quarter))?(?: \(? ?a ?[+t] ?b ?[+t] ?c ?\)?)?$`,
   'u',
 );
@@ -142,7 +142,7 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('total_assets', /^total assets$/u),
     rule('share_capital', /^(?:issued,? subscribed and paid[- ]up (?:share )?capital|share capital|paid[- ]up (?:share )?capital)$/u, { side: 'claims' }),
     rule('additional_paid_in_capital', /^share premium(?: account| reserve)?$/u, { side: 'claims' }),
-    rule('retained_earnings', /^(?:unappropriated profit|accumulated (?:profit|loss)(?:es)?|retained earnings)(?: \/ \(?(?:accumulated loss(?:es)?|unappropriated profit)\)?)?$|^\(?accumulated loss(?:es)?\)? \/ unappropriated profit$/u, { side: 'claims' }),
+    rule('retained_earnings', /^(?:unappropriated profits?|accumulated (?:profit|loss)(?:es)?|retained earnings)(?: \/ \(?(?:accumulated loss(?:es)?|unappropriated profit)\)?)?$|^\(?accumulated loss(?:es)?\)? \/ unappropriated profit$/u, { side: 'claims' }),
     rule('reserves', /^reserves$/u, { side: 'claims' }),
     rule('treasury_stock', /^treasury (?:shares|stock)$/u, { side: 'claims' }),
     rule('minority_interest', /^non[- ]?controlling interests?$/u, { side: 'claims' }),
@@ -185,7 +185,7 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('net_change_in_cash', NET_CHANGE),
     rule('fx_adjustments', new RegExp(String.raw`^(?:net )?(?:foreign )?exchange (?:differences?|${GAIN_LOSS})(?: on (?:translating )?${CASH_HELD})?$|^e(?:ff|ﬀ)ects? of (?:foreign )?exchange rate changes|^e(?:ff|ﬀ)ects? of (?:movements?|changes?) in (?:foreign )?exchange rates?|^(?:currency|exchange) translation differences? on ${CASH_HELD}$|^exchange differences on translation of foreign operations$`, 'u'), { outside: true }),
     rule('cash_at_beginning', new RegExp(String.raw`${cashAt('(?:beginning|start)')}|^opening ${CASH_HELD}$|${cashOn('0?1(?:st)?')}`, 'u')),
-    rule('cash_at_end', new RegExp(String.raw`${cashAt('(?:end|close)')}|^closing ${CASH_HELD}$|${cashOn('(?:28|29|30|31)(?:st|th)?')}`, 'u')),
+    rule('cash_at_end', new RegExp(String.raw`${cashAt('(?:end|close)')}|^closing ${CASH_HELD}$|${cashOn('(?:28|29|30|31)(?:st|th)?')}|^${CASH_HELD} (?:as )?at (?:the )?(?:year|period|quarter) end(?:ed)?(?: \w+ \d{1,2},? 20\d{2})?$`, 'u')),
   ],
 };
 
@@ -326,7 +326,7 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
     match.row = total;
     match.rule = 'the uncaptioned line that closes the section';
   }
-  const earlier = kind === 'income' ? earlierStages(matches) : [];
+  const earlier = kind === 'balance' ? [] : earlierStages(matches);
   return { matches: matches.filter((match) => !earlier.includes(match)), unmatched: [...unmatched, ...earlier.map((match) => match.row)] };
 }
 
@@ -334,6 +334,8 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
 const DEFINED_STAGE: Record<string, RegExp> = {
   revenue: /^net\b|\bnet\)?$/u,
   profit_before_tax: /\bbefore income tax/u,
+  // Insurers total underwriting and other operating cash flows (RICL).
+  cash_from_operations: /\ball operating activities$/u,
 };
 
 /**
@@ -510,7 +512,20 @@ function uncaptionedTotal(kind: Statement, rows: StatementRow[], index: number, 
     }
     if (closesDiscontinued(rows, index)) return { item: 'profit_after_tax', rule: 'uncaptioned total of continuing and discontinued profit' };
   }
+  if (kind === 'cash_flow' && leadsToClosingCash(rows, index)) return { item: 'net_change_in_cash', rule: 'uncaptioned line from opening to closing cash' };
   return null;
+}
+
+/** CJPL prints the net change in cash with no caption, right above opening cash: it is what opening cash lacks of closing cash. */
+function leadsToClosingCash(rows: StatementRow[], index: number): boolean {
+  const [change, opening] = [rows[index]!, rows[index + 1]];
+  const cash = (item: string, row: StatementRow) => LABEL_RULES.cash_flow.find((rule) => rule.item === item)!.label.test(wholeCaption(row));
+  const closing = rows.slice(index + 2).find((row) => cash('cash_at_end', row));
+  if (!opening || !closing || !cash('cash_at_beginning', opening) || rows.some((row) => cash('net_change_in_cash', row))) return false;
+  return change.values.some((value) => !!value) && change.values.every((value, column) => {
+    const [from, to] = [opening.values[column] ?? null, closing.values[column] ?? null];
+    return value !== null && from !== null && to !== null && Math.abs(from + value - to) <= 1;
+  });
 }
 
 /**

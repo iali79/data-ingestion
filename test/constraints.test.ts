@@ -244,6 +244,17 @@ describe('identities per period', () => {
     expect(byId.get(`X4 ${period}`)!.terms.map((term) => term.cell.row)).toEqual(['f14', 'b3', 'c2']);
   });
 
+  it('B3 without another interest: owners\u2019 equity and total equity printed together are one figure', () => {
+    const sheet = (total: string, interest = 'Deferred taxation') => build([table('balance_sheet', [
+      row('e1', "Shareholders' equity", ['1,905', '2,449'], ['EQUITY AND LIABILITIES']), row('e2', 'Total equity', [total, '2,449']), row('l1', interest, ['20', '20'], ['NON-CURRENT LIABILITIES']),
+    ])]);
+    const id = 'B3 2025-06-30 unconsolidated';
+    expect(sheet('1,905').state(id)).toBe(true);
+    expect(sheet('1,252').state(id)).toBe(false);
+    expect(sheet('1,252').byId.get(id)!.advisory).toBeFalsy();
+    expect(sheet('1,252', 'Non-controlling interests').byId.get(id)?.advisory ?? true).toBe(true);
+  });
+
   it('F4 over two sections when the statement nowhere names financing activities', () => {
     const period = '2025-06-30/12 unconsolidated';
     const twoSections = (investing: string) => cashFlowRows().filter((item) => !['f9', 'f10', 'f11'].includes(item.id)).map((item) =>

@@ -303,5 +303,16 @@ function confirmEps(values: ReportedValue[], removed: Set<ReportedValue>): void 
       if (low > high) continue;
       for (const [, , eps] of intervals) eps.checks = [...new Set([...(eps.checks ?? []), 'E1 same share count in every column'])];
     }
+    // E2: columns with different share counts (a right issue, a loss-making comparative) prove nothing
+    // to each other, but one of them can still be the paid-up capital at the usual par of Rs 10.
+    for (const intervals of groups.values()) for (const [low, high, eps] of intervals) {
+      if (eps.checks?.length || Math.abs(eps.value) < E2_MIN_EPS) continue;
+      const shares = values.filter((value) => value.key === 'share_capital' && value.basis === eps.basis && value.checks?.length && !removed.has(value)).map((value) => value.value / USUAL_PAR);
+      if (shares.some((count) => count >= low && count <= high)) eps.checks = ['E2 profit over paid-up shares'];
+    }
   }
 }
+
+const USUAL_PAR = 10;
+/** Below this the rounding of the EPS alone spans more than 2% of share counts, and a coincidence is likely. */
+const E2_MIN_EPS = 0.5;

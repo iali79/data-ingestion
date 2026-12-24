@@ -51,6 +51,25 @@ describe('a section total printed with no caption under a captioned part', () =>
   });
 });
 
+it('takes an insurer\u2019s total over all operating activities, not its last part', () => {
+  const rows = [row('Net cash flow from underwriting activities', ['(1,544)']), row('Net cash flow from operating activities', ['(58,505)']), row('Total cash from all operating activities', ['(60,049)'])];
+  expect(items('cash_flow', rows)).toMatchObject({ cash_from_operations: -60_049 });
+});
+
+describe('a net change in cash printed with no caption', () => {
+  const rows = (change: string) => [
+    row('Net cash generated from investing activities', ['8']),
+    { ...row('', [change]), id: 'change' },
+    row('Cash and cash equivalents at the beginning of the year', ['1,547']),
+    row('Cash and cash equivalents at the end of the year', ['99']),
+  ];
+
+  it('is the line that leads from opening to closing cash', () => {
+    expect(items('cash_flow', rows('(1,448)'))).toMatchObject({ net_change_in_cash: -1448 });
+    expect(items('cash_flow', rows('(1,398)'))).not.toHaveProperty('net_change_in_cash');
+  });
+});
+
 describe('other wordings of the lines a statement is proven by', () => {
   it.each([
     ['cash_at_beginning', 'Cash and cash equivalents at beginning of period'],
@@ -58,6 +77,9 @@ describe('other wordings of the lines a statement is proven by', () => {
     ['cash_from_operations', 'Net cash (outflow) / inflow from operating activities'],
     ['cash_from_investing', 'Net cash inflow / (outflow) from investing activities'],
     ['cash_from_financing', 'Net used in financing activities'],
+    ['cash_from_operations', 'Total cash flows from all operating activities'],
+    ['net_change_in_cash', 'Net cash flows from all activities'],
+    ['cash_at_end', 'Cash and bank balances at the period ended September 30, 2026'],
     ['cash_from_financing', 'Net cash flows( used in) financing activities'],
   ])('%s: %s', (item, label) => {
     expect(items('cash_flow', [row(label, ['5,000'])])).toEqual({ [item]: 5000 });
@@ -167,6 +189,40 @@ describe("a cash flow's last lines overleaf", () => {
   it('are read with it, however few', () => {
     expect(pagesOf('                 2026      2025\nNet increase in cash and cash equivalents     4,111    3,222\nCash and cash equivalents at the end of the year    9,111    5,222')).toEqual([1, 2]);
     expect(pagesOf('                 2026      2025\nNumber of employees     4,111    3,222\nAverage number of employees    9,111    5,222')).toEqual([1]);
+  });
+});
+
+describe('a balance sheet whose liabilities are overleaf', () => {
+  const page = (pageNumber: number, lines: string[]): PageAnalysis => {
+    const text = lines.map((line, i) => (/^[A-Z ]+$/u.test(line) ? line : `${line.padEnd(50)}${i + 1},111     ${i + 1},222`)).join('\n');
+    return { pageNumber, kind: 'native', text, overlay: '', textSource: 'pdftotext', chars: text.length, imageCoverage: 0, width: 612, height: 792 };
+  };
+  const first = ['CONDENSED INTERIM STATEMENT OF FINANCIAL POSITION', 'ASSETS', 'NON CURRENT ASSETS', 'Property, plant and equipment', 'Long term deposits', 'CURRENT ASSETS', 'Trade debts', 'Cash and bank balances', 'Total assets', 'EQUITY AND LIABILITIES', 'Share capital', 'Unappropriated profit', 'Deferred taxation'];
+  const rest = ['CURRENT LIABILITIES', 'Trade and other payables', 'Short term borrowings', 'Mark-up payable', 'Provision for taxation', 'Dividend payable', 'Unclaimed dividend', 'Total equity and liabilities'];
+  const pagesOf = (...pages: string[][]) => classifyPages({ pageCount: pages.length, ms: 0, pages: pages.map((lines, i) => page(i + 1, lines)) }).statements.find((item) => item.statementType === 'balance_sheet')?.pages;
+
+  it('goes on over the page whether or not the title is repeated', () => {
+    expect(pagesOf(first, rest)).toEqual([1, 2]);
+    expect(pagesOf(first, [first[0]!, ...rest])).toEqual([1, 2]);
+  });
+
+  it('ends with its current liabilities though the grand total has no caption', () => {
+    expect(pagesOf([...first, 'CURRENT LIABILITIES', 'Trade and other payables', 'Short term borrowings'], rest)).toEqual([1]);
+  });
+});
+
+describe('a statement printed over a spread', () => {
+  const selected = (left: string, right: string) => {
+    const rows = ['Property, plant and equipment', 'Trade debts', 'Total assets', 'Cash and bank balances', 'Other receivables', 'Current liabilities'].map((caption, i) => `${caption.padEnd(40)}${i + 1},111     ${i + 1},222`.padEnd(110) + `Share capital ${i}`.padEnd(40) + `${i + 1},333    ${i + 1},444`);
+    const text = [left.padEnd(110) + right, ...rows].join('\n');
+    return classifyPages({ pageCount: 1, ms: 0, pages: [{ pageNumber: 1, kind: 'native', text, overlay: '', textSource: 'pdftotext', chars: text.length, imageCoverage: 0, width: 1190, height: 842 }] }).statements;
+  };
+  const title = 'CONSOLIDATED STATEMENT OF FINANCIAL POSITION';
+
+  it('is read over both halves when each carries its title, and over its own half beside another statement', () => {
+    expect(selected(title, title)).toMatchObject([{ statementType: 'balance_sheet', basis: 'consolidated' }]);
+    expect(selected(title, title)[0]!.columns).toBeUndefined();
+    expect(selected(title, 'CONSOLIDATED STATEMENT OF CHANGES IN EQUITY')[0]!.columns).toEqual([0, 108]);
   });
 });
 
