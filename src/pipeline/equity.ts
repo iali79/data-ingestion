@@ -27,10 +27,10 @@ function tolerance(terms: number, table: StatementTable): number {
   return (terms + 1) * 0.5 * table.unitScale;
 }
 
-const PROFIT_ROW = /^(?:net )?(?:\(?(?:profit|loss)\)?(?:\s*\/\s*\(?(?:profit|loss)\)?)?|income)(?: for the (?:year|period)(?: ended.*)?| after (?:income )?tax(?:ation)?)$/u;
-const TOTAL_COMPREHENSIVE = /^total comprehensive (?:income|loss|\(?loss\)?|\(?income\)?)(?:\s*\/\s*\(?(?:income|loss)\)?)?(?: for the (?:year|period))?$|^comprehensive (?:income|loss) for the (?:year|period)$/u;
+const PROFIT_ROW = /^(?:net )?(?:\(?(?:profit|loss)\)?(?:\s*\/\s*\(?(?:profit|loss)\)?)?|income)(?: for the (?:year|period|quarter)(?: ended.*)?| after (?:income )?tax(?:ation)?)$/u;
+const TOTAL_COMPREHENSIVE = /^total comprehensive (?:income|loss|\(?loss\)?|\(?income\)?)(?:\s*\/\s*\(?(?:income|loss)\)?)?(?: for the (?:year|period|quarter))?$|^comprehensive (?:income|loss) for the (?:year|period|quarter)$/u;
 /** A movement that is itself the sum of the movements printed just above it. */
-const SUBTOTAL_LABEL = /^total comprehensive\b|^other comprehensive (?:income|loss)\b.*\b(?:for the (?:year|period)|net of tax)\b|^total other comprehensive\b|^total transactions with owners\b|^total\b/u;
+const SUBTOTAL_LABEL = /^total comprehensive\b|^other comprehensive (?:income|loss)\b.*\b(?:for the (?:year|period|quarter)|net of tax)\b|^total other comprehensive\b|^total transactions with owners\b|^total\b/u;
 const BALANCE_ROW = /^(?:restated |adjusted |opening |closing )?balance\b|^balance as (?:at|on)\b/u;
 const ATTRIBUTABLE = /attributable|owners of|non-?controlling/u;
 

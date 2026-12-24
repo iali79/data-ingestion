@@ -15,7 +15,7 @@ import {
   titleOffsets,
 } from '../statements/pages.js';
 import type { DocumentAnalysis, PageAnalysis } from './analyse.js';
-import { basisSignals, type BasisSignal } from './basis.js';
+import { basisSignals, independentSignals, type BasisSignal } from './basis.js';
 
 /**
  * Stage 2 -- page classifier. Decides, for every page, what it is, and keeps only the pages the
@@ -110,12 +110,14 @@ const ANCHORS: Record<StatementType, RegExp[]> = {
 /** Captions a statement's last page prints; without them the statement continues overleaf. */
 const CLOSING: Record<StatementType, RegExp> = {
   balance_sheet: /\bequity\s+and\s+liabilities\b|\btotal\s+liabilities\b/iu,
-  income_statement: /\b(?:earnings|loss)\s+per\s+share\b|\b(?:profit|loss)\s+(?:after\s+tax(?:ation)?|for\s+the\s+(?:year|period))\b/iu,
-  cash_flow: /\bcash\s+and\s+cash\s+equivalents\s+at\s+(?:the\s+)?end\b|\bend\s+of\s+the\s+(?:year|period)\b/iu,
+  income_statement: /\b(?:earnings|loss)\s+per\s+share\b|\b(?:profit|loss)\s+(?:after\s+tax(?:ation)?|for\s+the\s+(?:year|period|quarter))\b/iu,
+  cash_flow: /\bcash\s+and\s+cash\s+equivalents\s+at\s+(?:the\s+)?end\b|\bend\s+of\s+the\s+(?:year|period|quarter)\b/iu,
 };
 
 /** The assets side of a balance sheet: its totals, or a bank's bare "ASSETS" heading. */
 const ASSETS_SIDE = /\b(?:total|non[-\s]?current|current)\s+assets\b|^\s*assets\s*$/imu;
+
+const CLAIMS_SIDE = /\b(?:non[-\s]*)?current\s+liabilities\b|\bequity\s+and\s+liabilities\b/iu;
 
 const OTHER_TITLES: Array<[PageClass, RegExp]> = [
   ['comprehensive_income', /^statement\s+of\s+(?:other\s+)?comprehensive\s+income\b/iu],
@@ -321,6 +323,7 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
       }
       // The same statement found twice for one basis: the first is the statement itself (the
       // statements precede the notes, which may repeat a title as a sub-heading).
+      if (statements.some((item) => item.statementType === type && item.pages.includes(page.pageNumber))) continue;
       if (statements.some((item) => item.statementType === type && item.basis === basis)) {
         decision.reasons.push(`${reasons.join(', ')}: repeat of an earlier ${type.replace('_', ' ')} (${basis})`);
         if (alternates.filter((item) => item.statementType === type && item.basis === basis).length < MAX_ALTERNATES) {
@@ -365,19 +368,65 @@ export function classifyPages(analysis: DocumentAnalysis): Classification {
   }
 
   const notes = findNotes(analysis, statements, decisions);
+  if (companySetBesideGroup(statements)) {
+    const own: BasisSignal = { source: 'pair', basis: 'unconsolidated' };
+    for (const item of [...statements, ...alternates, ...proofs, ...notes, ...decisions]) {
+      if (item.basis !== 'unknown') continue;
+      item.basis = 'unconsolidated';
+      if ('signals' in item) item.signals = [...(item.signals ?? []), own];
+    }
+  }
   const selectedPages = [...new Set([...statements.flatMap((item) => item.pages), ...proofs.flatMap((item) => item.pages), ...notes.flatMap((item) => item.pages)])].sort((a, b) => a - b);
   return { pages: decisions, statements, alternates, proofs, notes, selectedPages };
 }
 
+const PRIMARY_STATEMENTS: StatementType[] = ['balance_sheet', 'income_statement', 'cash_flow'];
+
+/**
+ * Rule P12: OGDC, FFC and POL title the company's own statements plainly ("Condensed Interim
+ * Statement of Financial Position") and only the group's with a basis word. When all three
+ * statements are printed once each way and nothing is titled unconsolidated, each plain statement
+ * has a consolidated twin, so it can only be the company's. With one missing on either side the
+ * plain one could be a group statement whose title lost its basis word, and stays unlabelled.
+ */
+function companySetBesideGroup(statements: SelectedStatement[]): boolean {
+  if (statements.some((item) => item.basis === 'unconsolidated')) return false;
+  return PRIMARY_STATEMENTS.every(
+    (type) =>
+      statements.some((item) => item.statementType === type && item.basis === 'unknown') &&
+      statements.some((item) => item.statementType === type && item.basis === 'consolidated' && independentSignals(item.signals ?? []) > 0),
+  );
+}
+
+/**
+ * A balance sheet printed over two pages with its title repeated on both (FFC: equity and
+ * liabilities, then assets). Read as a repeat of the first page, the second was dropped and no
+ * total assets were ever found.
+ */
+function otherSideOf(page: string, next: string): boolean {
+  const sides = (text: string) => [ASSETS_SIDE.test(text), CLAIMS_SIDE.test(text)] as const;
+  const [assets, claims] = sides(page);
+  const [nextAssets, nextClaims] = sides(next);
+  return assets !== claims && nextAssets !== nextClaims && assets === nextClaims;
+}
+
 /**
  * The statement goes on overleaf when this page lacks its closing captions and the next page
- * carries a table with no title of its own.
+ * carries a table with no title of its own, or the same title over the other side of the balance sheet.
  */
 function continuesOnto(type: StatementType, page: PageAnalysis, next: PageAnalysis): boolean {
   const pageText = page.text.normalize('NFKC');
   const nextText = next.text.normalize('NFKC');
   const { segments, joined } = headingCandidates(nextText);
-  if (next.kind === 'blank' || titlesIn([...segments, ...joined]).length > 0 || titlesIn([undoubled(segments)]).length > 0) return false;
+  if (next.kind === 'blank') return false;
+  const nextTitles = titlesIn([...segments, ...joined], next.kind === 'scanned');
+  if (nextTitles.length > 0) {
+    const heading = headingCandidates(pageText);
+    const title = titlesIn([...heading.segments, ...heading.joined], page.kind === 'scanned').find((item) => item.type === type);
+    const [only, ...more] = nextTitles;
+    return type === 'balance_sheet' && only!.type === type && more.length === 0 && only!.basis === (title?.basis ?? null) && otherSideOf(pageText, nextText);
+  }
+  if (titlesIn([undoubled(segments)]).length > 0) return false;
   if (OTHER_TITLE.test(segments.join(' '))) return false;
   // An OCRed heading can carry a logo's letters before the title ("av '0 STATEMENT OF CHANGES IN EQUITY").
   // Comprehensive income still follows the profit or loss statement, as it does on native pages.

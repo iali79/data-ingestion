@@ -632,6 +632,28 @@ function median(list: number[]): number {
 const GROUPED = /^[([{]?-?\d{1,3}(?:,\d{2,3})+[)\]}]?$/u;
 const bare = (text: string) => text.replace(/[^\d,]/gu, '');
 
+/** Where a row's figures stand together on a printed line: the line and the first figure's place in it. */
+function placesOf(lines: Token[][], figures: string[]): Array<{ index: number; at: number }> {
+  return lines.flatMap((line, index) => {
+    const at = line.findIndex((_, start) => figures.every((figure, offset) => GROUPED.test(line[start + offset]?.text ?? '') && bare(line[start + offset]!.text) === figure));
+    return at < 0 ? [] : [{ index, at }];
+  });
+}
+
+/** Whether a line prints exactly this caption directly beside figures (a note number may stand between). */
+function printsBesideFigures(line: Token[], caption: string): boolean {
+  const mine = words(caption);
+  const texts = line.map((token) => token.text);
+  return texts.some((_, start) => {
+    if (mine.length === 0) return false;
+    let end = start;
+    while (end < texts.length && /\p{L}/u.test(texts[end]!) && words(texts.slice(start, end + 1).join(' ')).length <= mine.length) end++;
+    if (!wordsEqual(words(texts.slice(start, end).join(' ')), mine)) return false;
+    if (/^\d{1,2}(?:\.\d{1,2})?$/u.test(texts[end] ?? '')) end++;
+    return GROUPED.test(texts[end] ?? '') || texts[end] === '-';
+  });
+}
+
 /**
  * Rule R10: on a page with a text layer, a row's caption is the one printed on the line that holds
  * its figures. The table model can set a run of captions one line off (PREMA: the lease liabilities
@@ -639,37 +661,115 @@ const bare = (text: string) => text.replace(/[^\d,]/gu, '');
  * check sees it. A row whose figures stand together on exactly one line, under a caption that
  * shares no word with the row's own, takes the printed caption; a wrapped caption shares its last
  * words and is left alone. Returns the rows changed.
+ *
+ * - The caption it was read with, printed alone just above, is a heading (NATF: "Non-current
+ *   liabilities" read as the caption of the long-term finance under it).
+ * - Figures with no caption on their line, read with one that a neighbouring line prints beside its
+ *   own figures, are an uncaptioned total (HALEON: current liabilities' total read as "Total
+ *   liabilities", which is the line below). The caption goes to that line's row if it has none.
+ * - An uncaptioned row whose line prints the total just read as a heading ("TOTAL ASSETS") takes it.
+ * - A total read with another total's caption takes its own (PNSC: total liabilities read as "Total
+ *   current liabilities"), though the two share words.
+ * - A section heading printed on a line of its own beside the row and read into its caption (SEARL:
+ *   "Total equity LIABILITIES") goes back to being a heading.
  */
 export function settleCaptions(rows: StatementRow[], layoutText: (page: number) => string | null): StatementRow[] {
-  const changed: StatementRow[] = [];
+  const changed = new Set<StatementRow>();
   const cache = new Map<number, Token[][]>();
-  for (const row of rows) {
+  // A figure printed twice (total assets, then total equity and liabilities) is on its line only once
+  // the lines the rows above it stand on are passed.
+  const passed = new Map<number, number>();
+  const place = (row: StatementRow) => {
     if (!cache.has(row.page)) cache.set(row.page, (layoutText(row.page) ?? '').split(/\r?\n/u).map((line) => joinBrackets(tokens(line))));
     const lines = cache.get(row.page)!;
     const figures = row.cells.filter((cell) => GROUPED.test(cell.trim())).map(bare);
-    if (figures.length < 2 || figures.length !== row.cells.filter((cell) => /\d/u.test(cell)).length || row.ocr) continue;
-    const found = lines.flatMap((line, index) => {
-      const at = line.findIndex((_, start) => figures.every((figure, offset) => GROUPED.test(line[start + offset]?.text ?? '') && bare(line[start + offset]!.text) === figure));
-      return at < 0 ? [] : [{ line, index, at }];
-    });
-    if (found.length !== 1) continue;
-    const { line, at, index } = found[0]!;
+    if (figures.length < 2 || figures.length !== row.cells.filter((cell) => /\d/u.test(cell)).length || row.ocr) return null;
+    const found = placesOf(lines, figures).filter(({ index }) => index > (passed.get(row.page) ?? -1));
+    return found.length === 1 ? { lines, ...found[0]! } : null;
+  };
+  for (const [position, row] of rows.entries()) {
+    const placed = place(row);
+    if (!placed) continue;
+    const { lines, at, index } = placed;
+    passed.set(row.page, index);
+    const line = lines[index]!;
     let from = at;
     while (from > 0 && !GROUPED.test(line[from - 1]!.text)) from--;
     const printed = line.slice(from, at).filter((token) => /\p{L}/u.test(token.text)).map((token) => token.text).join(' ');
     const [own, theirs] = [words([...row.headings, row.label].join(' ')), words(printed)];
+    const last = row.headings.at(-1) ?? '';
+    if (!row.label && /^total\b/iu.test(last) && wordsEqual(words(last), theirs)) {
+      row.label = last;
+      row.headings = row.headings.slice(0, -1);
+      changed.add(row);
+      continue;
+    }
     // An uncaptioned total stays one: text beside it on the line is often another block's (a page footer, a heading).
     if (own.length === 0) continue;
+    const beside = lines.slice(Math.max(0, index - 3), index + 3);
     if (theirs.length === 0) {
-      // Figures alone on their line under a caption set elsewhere: a total whose caption slipped,
-      // unless the caption is printed on the lines beside it.
-      if (lines.slice(Math.max(0, index - 3), index + 3).some((near) => words(near.map((token) => token.text).join(' ')).some((word) => words(row.label).some((mine) => sameWord(word, mine, 'layout'))))) continue;
+      if (!row.label) continue;
+      const owner = beside.find((near) => near !== line && printsBesideFigures(near, row.label));
+      // A total whose caption slipped, unless the caption is printed on the lines beside it.
+      if (!owner && beside.some((near) => words(near.map((token) => token.text).join(' ')).some((word) => words(row.label).some((mine) => sameWord(word, mine, 'layout'))))) continue;
+      const next = rows[position + 1];
+      if (owner && next && !next.label) {
+        const below = place(next);
+        if (below && below.lines[below.index] === owner) {
+          next.label = row.label;
+          changed.add(next);
+        }
+      }
       row.label = '';
     } else {
-      if (theirs.some((word) => own.some((mine) => sameWord(word, mine, 'layout')))) continue;
+      if (separateHeadings(row, rows[position + 1], printed, lines, index)) {
+        changed.add(row);
+        continue;
+      }
+      // One total's caption for another's; a printed start of the row's own caption is a wrapped one.
+      const label = words(row.label);
+      const otherTotal = /^total\b/iu.test(row.label) && /^total\b/iu.test(printed) && !wordsEqual(theirs, label.slice(0, theirs.length));
+      if (!otherTotal && theirs.some((word) => own.some((mine) => sameWord(word, mine, 'layout')))) continue;
+      const above = lines.slice(Math.max(0, index - 3), index);
+      if (above.some((near) => near.length > 0 && wordsEqual(words(near.map((token) => token.text).join(' ')), words(row.label)))) row.headings = [...row.headings, row.label];
       row.label = printed;
     }
-    changed.push(row);
+    changed.add(row);
   }
-  return changed;
+  return [...changed];
+}
+
+const SECTION_HEADING = /^(?:(?:non[- ]*)?current )?(?:assets|liabilities)$|^equity$|^(?:equity|capital) and liabilities$|^(?:share )?capital and reserves$|^(?:capital|revenue) reserves?$|^contingenc(?:y|ies) and commitments?$/iu;
+
+/** Takes the section headings printed alone just above or below the row's line out of its caption, when what is left is the printed caption. */
+function separateHeadings(row: StatementRow, next: StatementRow | undefined, printed: string, lines: Token[][], index: number): boolean {
+  const headingsIn = (from: number, to: number) =>
+    lines.slice(Math.max(0, from), to).flatMap((line) => {
+      const caption = line.filter((token) => /\p{L}/u.test(token.text)).map((token) => token.text).join(' ');
+      return !line.some((token) => GROUPED.test(token.text)) && SECTION_HEADING.test(caption) ? [caption] : [];
+    });
+  let left = words(row.label);
+  const before = headingsIn(index - 3, index).filter((heading) => {
+    const mine = words(heading);
+    if (!wordsEqual(left.slice(0, mine.length), mine)) return false;
+    left = left.slice(mine.length);
+    return true;
+  });
+  const after: string[] = [];
+  for (const heading of headingsIn(index + 1, index + 4).reverse()) {
+    const mine = words(heading);
+    if (!wordsEqual(left.slice(-mine.length), mine)) continue;
+    left = left.slice(0, -mine.length);
+    after.unshift(heading);
+  }
+  if (before.length + after.length === 0 || !wordsEqual(left, words(printed)) || (after.length > 0 && !next)) return false;
+  row.label = printed;
+  row.headings = [...row.headings, ...before];
+  if (next && after.length > 0) next.headings = [...after, ...next.headings];
+  return true;
+}
+
+/** Whether these figures are printed side by side on one line of the page's text layer. */
+export function printedTogether(text: string | null, cells: string[]): boolean {
+  return cells.every((cell) => GROUPED.test(cell)) && placesOf((text ?? '').split(/\r?\n/u).map((line) => joinBrackets(tokens(line))), cells.map(bare)).length === 1;
 }

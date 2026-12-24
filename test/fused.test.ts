@@ -273,4 +273,70 @@ describe('a row whose caption is printed on another line (R10)', () => {
     rows[2]!.ocr = true;
     expect(settleCaptions(rows, page)).toEqual([]);
   });
+
+  const settled = (rows: StatementRow[], lines: string[]) => {
+    settleCaptions(rows, text(lines));
+    return rows.map((item) => [item.headings.join(' > '), item.label, item.cells[0]]);
+  };
+
+  it('gives a total read one row too high back to the line that prints it', () => {
+    const rows = [row('p1.r1', 'Trade payables', ['3,000', '2,000']), row('p1.r2', 'Total liabilities', ['3,500', '2,400']), row('p1.r3', '', ['9,500', '8,400'])];
+    expect(settled(rows, ['  Trade payables        3,000   2,000', '                        3,500   2,400', '  Total liabilities     9,500   8,400'])).toEqual([
+      ['', 'Trade payables', '3,000'], ['', '', '3,500'], ['', 'Total liabilities', '9,500'],
+    ]);
+  });
+
+  it('keeps a caption printed on a line of its own beside the figures, whichever row follows', () => {
+    const rows = [row('p1.r1', 'Total liabilities', ['3,500', '2,400']), row('p1.r2', '', ['9,500', '8,400'])];
+    expect(settled(rows, ['  Total liabilities', '                        3,500   2,400', '                        9,500   8,400'])).toEqual([['', 'Total liabilities', '3,500'], ['', '', '9,500']]);
+  });
+
+  it('keeps a heading read as the caption of the row under it, and the total under that uncaptioned', () => {
+    const rows = [
+      row('p1.r1', 'Revenue reserve', ['6,400', '7,300']),
+      row('p1.r2', 'Unappropriated profit', ['7,600', '8,500']),
+      row('p1.r3', 'Non-current liabilities', ['5,000', '5,600']),
+    ];
+    expect(settled(rows, ['  Revenue reserve', '  Unappropriated profit     6,400   7,300', '                            7,600   8,500', '  Non-current liabilities', '  Long-term finance    10   5,000   5,600'])).toEqual([
+      ['Revenue reserve', 'Unappropriated profit', '6,400'], ['', '', '7,600'], ['Non-current liabilities', 'Long-term finance', '5,000'],
+    ]);
+  });
+
+  it('gives a total read as a heading back to its row, but never a section heading', () => {
+    const rows = [row('p1.r1', '', ['9,000', '8,000'], ['TOTAL ASSETS']), row('p1.r2', '', ['4,000', '3,000'], ['CURRENT ASSETS'])];
+    expect(settled(rows, ['  TOTAL ASSETS       9,000   8,000', '  CURRENT ASSETS     4,000   3,000'])).toEqual([['', 'TOTAL ASSETS', '9,000'], ['CURRENT ASSETS', '', '4,000']]);
+  });
+
+  it("takes a total's own caption when it was read with another total's, but not from the first line of a wrapped one", () => {
+    const rows = [row('p1.r1', 'Total current liabilities', ['9,500', '8,400']), row('p1.r2', 'Total liabilities', ['12,000', '10,000'])];
+    expect(settled(rows, ['  Total liabilities                9,500    8,400', '  Total equity and liabilities    12,000   10,000']).map((item) => item[1])).toEqual(['Total liabilities', 'Total equity and liabilities']);
+    const wrapped = [row('p1.r1', 'Total equity and liabilities', ['12,000', '10,000'])];
+    expect(settled(wrapped, ['  Total equity     12,000   10,000', '  and liabilities'])[0]![1]).toBe('Total equity and liabilities');
+  });
+
+  it('separates the section headings read into a caption, and leaves a wrapped caption whole', () => {
+    const rows = [
+      row('p1.r1', 'Total equity LIABILITIES', ['7,600', '8,500']),
+      row('p1.r2', 'Non-current liabilities Employee benefits', ['5,000', '5,600']),
+      row('p1.r3', 'Advances, prepayments and other receivables', ['1,100', '3,300']),
+    ];
+    expect(settled(rows, ['  Total equity          7,600   8,500', '  LIABILITIES', '  Non-current liabilities', '  Employee benefits     5,000   5,600', '  Advances, prepayments and', '    other receivables   1,100   3,300'])).toEqual([
+      ['', 'Total equity', '7,600'], ['LIABILITIES > Non-current liabilities', 'Employee benefits', '5,000'], ['', 'Advances, prepayments and other receivables', '1,100'],
+    ]);
+  });
+
+  it('finds the line of a figure the page prints twice from the rows above it', () => {
+    const rows = [row('p1.r1', 'Total liabilities', ['3,000', '2,000']), row('p1.r2', 'Contingencies and commitments Total equity and liabilities', ['9,000', '8,000'])];
+    expect(settled(rows, ['  Total assets                  9,000   8,000', '  Total liabilities             3,000   2,000', '  Contingencies and commitments   13', '  Total equity and liabilities  9,000   8,000'])).toEqual([
+      ['', 'Total liabilities', '3,000'], ['Contingencies and commitments', 'Total equity and liabilities', '9,000'],
+    ]);
+  });
+
+  it('joins the two halves of a total only where the page prints them side by side', () => {
+    const cell = (r: number, col: number, value: string): TableCell => ({ row: r, col, rowSpan: 1, colSpan: 1, text: value, header: r === 0, bbox: null }) as unknown as TableCell;
+    const grid = { pageNumber: 1, method: 'docling-pdf', size: [600, 800], texts: [], tables: [{ bbox: [0, 0, 600, 800], rows: 4, cols: 3, cells: [cell(0, 1, '30 June 2026'), cell(0, 2, '30 June 2025'), cell(1, 0, 'Trade debts'), cell(1, 1, '9,000'), cell(1, 2, '8,000'), cell(2, 1, '9,100'), cell(3, 2, '8,100')] }] } as unknown as PageTables;
+    const cells = (line: string) => buildStatementTable({ statementType: 'balance_sheet', basis: 'unknown', pages: [1] }, [grid], { periodEnded: '2026-06-30', yearEndMonthDay: '-06-30' }, text(['  Trade debts   9,000   8,000', line])).rows.map((item) => item.cells);
+    expect(cells('                9,100   8,100')).toEqual([['9,000', '8,000'], ['9,100', '8,100']]);
+    expect(cells('                9,100')).toEqual([['9,000', '8,000'], ['9,100', ''], ['', '8,100']]);
+  });
 });

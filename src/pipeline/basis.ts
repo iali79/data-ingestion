@@ -10,12 +10,14 @@ import { basisFrom } from '../statements/pages.js';
  *   footer     "... form an integral part of these <basis> financial statements", printed on the page
  *   banner     the basis of the section, set by an earlier page (it can be stale: weakest signal)
  *   structure  a non-controlling interest balance or share, which only group statements print
+ *   pair       the filing prints two complete sets, one titled consolidated and one with no basis word:
+ *              the plain one is the company's own (classify.ts, P12)
  *   hint       a reviewer named the basis (H2); decided by a person, so it is not judged here
  */
 export type ExplicitBasis = 'consolidated' | 'unconsolidated';
 
 export interface BasisSignal {
-  source: 'title' | 'line' | 'footer' | 'banner' | 'structure' | 'hint';
+  source: 'title' | 'line' | 'footer' | 'banner' | 'structure' | 'pair' | 'hint';
   basis: ExplicitBasis;
 }
 

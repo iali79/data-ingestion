@@ -77,7 +77,7 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('gross_profit', /^gross (?:\(?(?:profit|loss)\)?)/u),
     rule('selling_admin_expenses', /^(?:selling|distribution|marketing)[a-z ,&]*(?:and|&) (?:general )?administrative|^administrative[a-z ,&]*(?:and|&) (?:selling|distribution|marketing)/u),
     rule('distribution_cost', /^(?:selling,? )?(?:distribution|selling|marketing)(?: and (?:selling|distribution|marketing))?(?: costs?| expenses?)?$/u),
-    rule('admin_expenses', /^(?:general and )?administrative(?: and general)?(?: expenses?| costs?)?$/u),
+    rule('admin_expenses', /^(?:general and )?administrati(?:ve|on)(?: and general)?(?: expenses?| costs?)?$/u),
     rule('rd_expenses', /^research and development/u),
     rule('other_operating_expenses', /^other (?:operating )?(?:expenses?|charges)$/u),
     rule('other_income', /^other (?:operating )?income(?: - net)?$/u),
@@ -88,8 +88,8 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('operating_expenses', /^total non[- ]?mark[- ]?up ?(?:\/ ?interest )?expenses$/u),
     rule('levies', /^(?:levy|levies)\b|^(?:minimum|final) tax(?:es| differential)?(?: - net)?$/u, { not: /\b(?:before|after)\b/u }),
     rule('profit_before_tax', new RegExp(String.raw`^${PROFIT} before (?:income )?tax(?:ation)?(?: from continuing operations)?$`, 'u')),
-    rule('taxation', /^(?:taxation|income tax(?: expense)?|tax(?:ation)? (?:expense|charge)|provision for taxation)(?: - net| for the (?:year|period))?(?: \(?(?:expense|charge)\)? ?\/ ?\(?credit\)?| \(?credit\)? ?\/ ?\(?(?:expense|charge)\)?)?$/u),
-    rule('profit_after_tax', new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?(?: for the (?:year|period))?|for the (?:year|period))$`, 'u')),
+    rule('taxation', /^(?:taxation|income tax(?: expense)?|tax(?:ation)? (?:expense|charge)|provision for taxation)(?: - net| for the (?:year|period|quarter))?(?: \(?(?:expense|charge)\)? ?\/ ?\(?credit\)?| \(?credit\)? ?\/ ?\(?(?:expense|charge)\)?)?$/u),
+    rule('profit_after_tax', new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?(?: for the (?:year|period|quarter))?|for the (?:year|period|quarter))$`, 'u')),
     rule('net_income_to_owners', /^(?:equity (?:holders|shareholders)|owners|shareholders) of the (?:parent|holding company|company|bank)$/u),
     rule('net_income_to_minority', /^non[- ]?controlling interests?$/u),
     rule('eps_basic', new RegExp(String.raw`^(?:(?:basic|diluted)(?: and (?:basic|diluted))? )?${PROFIT} per share\b`, 'u')),
@@ -157,10 +157,10 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('debt_repaid', /^repayments? of (?:(?:principal portion(?: of)? )?long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)/u, { section: 'financing', not: /lease/u }),
     rule('debt_issued', /^(?:proceeds from |long[- ]term )?(?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?) (?:obtained|received|availed|drawn)$|^proceeds from (?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)$/u, { section: 'financing' }),
     rule('cash_from_financing', sectionTotal('financing')),
-    rule('net_change_in_cash', /^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:increase|decrease)\)?)?|change) in cash and cash equivalents(?: during the (?:year|period))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u),
+    rule('net_change_in_cash', /^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:increase|decrease)\)?)?|change) in cash and cash equivalents(?: during the (?:year|period|quarter))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u),
     rule('fx_adjustments', /^(?:net )?(?:foreign )?exchange (?:differences?|gain|loss)(?: on cash and cash equivalents)?$|^effects? of exchange rate changes|^exchange differences on translation of foreign operations$/u, { outside: true }),
-    rule('cash_at_beginning', /^cash and cash equivalents at (?:the )?beginning(?: of the(?: (?:year|period))?)?$|^opening cash and cash equivalents$/u),
-    rule('cash_at_end', /^cash and cash equivalents at (?:the )?end(?: of the(?: (?:year|period))?)?$|^closing cash and cash equivalents$/u),
+    rule('cash_at_beginning', /^cash and cash equivalents at (?:the )?beginning(?: of the(?: (?:year|period|quarter))?)?$|^opening cash and cash equivalents$/u),
+    rule('cash_at_end', /^cash and cash equivalents at (?:the )?end(?: of the(?: (?:year|period|quarter))?)?$|^closing cash and cash equivalents$/u),
   ],
 };
 
@@ -179,6 +179,8 @@ const HEADING_TOTAL: Record<Under, string> = {
 /** A printed label in comparable form: lower case, OCR punctuation removed, spaces collapsed. */
 export function normalizeLabel(label: string): string {
   return label
+    // "Profit beforeTaxation": a space the text layer lost.
+    .replace(/(\p{Ll})(\p{Lu}\p{Ll})/gu, '$1 $2')
     .toLowerCase()
     .replace(/[‘’`´]/gu, "'")
     .replace(/[“”]/gu, '"')
@@ -187,6 +189,7 @@ export function normalizeLabel(label: string): string {
     .replace(/^[^a-z(]+/u, '')
     // "long-term" is one word; "stock-in-trade - net" and "trade debts- net" are separated.
     .replace(/(\w)(\s*)-(\s*)(?=\w)/gu, (_, before: string, left: string, right: string) => (left || right ? `${before} - ` : `${before}-`))
+    .replace(/\bnon - current\b/gu, 'non-current')
     .replace(/\s+/gu, ' ')
     .trim();
 }
@@ -289,20 +292,39 @@ function epsItems(label: string): string[] {
 
 /**
  * Whether a row is the authorised capital: printed under the equity heading, but not part of
- * equity. Either its caption says so, or the heading directly above it ("Authorised capital" over
- * "20,000,000 shares of Rs. 10 each"); an issued capital line further below the heading is not.
+ * equity. Either its caption says so, or the last heading above it to name a kind of capital does
+ * ("Authorised capital" over "20,000,000 shares of Rs. 10 each"); an issued capital line further
+ * below the heading is not.
  */
 export function isAuthorisedCapital(row: Pick<StatementRow, 'label' | 'headings'>): boolean {
   const label = normalizeLabel(row.label);
   if (/\bauthori[sz]ed\b/u.test(label)) return true;
-  return !/\b(?:issued|paid)\b/u.test(label) && /\bauthori[sz]ed\b/u.test(normalizeLabel(row.headings.at(-1) ?? ''));
+  if (/\b(?:issued|paid)\b/u.test(label)) return false;
+  return /\bauthori[sz]ed\b/u.test(row.headings.map(normalizeLabel).findLast((heading) => /\b(?:authori[sz]ed|issued|paid)\b/u.test(heading)) ?? '');
 }
 
 function addsUpUnder(rows: StatementRow[], index: number, under: string, placed: Map<string, Placement>): boolean {
-  const row = rows[index]!;
-  const parts = rows.slice(0, index).filter((item) =>
-    placed.get(item.id)?.under === under && normalizeLabel(item.label) && item.values.some((value) => value !== null) &&
-    !isAuthorisedCapital(item));
+  return addsUp(rows[index]!, rows.slice(0, index).filter((item) => placed.get(item.id)?.under === under && normalizeLabel(item.label) && !isAuthorisedCapital(item)));
+}
+
+const SUBTOTAL_OF_ASSETS = /^total (?:non[- ]?)?current assets$/u;
+
+/**
+ * JDWS prints its grand totals with no caption: the line is total assets when it adds up every
+ * captioned line of an assets side that has both its headings and no captioned total of its own.
+ * Of two such lines (assets held for sale printed between them) the last is the total.
+ */
+function closesAssets(rows: StatementRow[], index: number, placed: Map<string, Placement>): boolean {
+  if (placed.get(rows[index]!.id)?.side !== 'assets' || rows.some((row) => /^total assets$/u.test(normalizeLabel(row.label)))) return false;
+  const lines = rows.slice(0, index).filter((row) => placed.get(row.id)?.side === 'assets' && normalizeLabel(row.label) && !SUBTOTAL_OF_ASSETS.test(normalizeLabel(row.label)));
+  const headings = new Set(lines.map((row) => placed.get(row.id)?.under));
+  if (!headings.has('current_assets') || !headings.has('non_current_assets') || !addsUp(rows[index]!, lines)) return false;
+  return !rows.slice(index + 1).some((row, offset) => !normalizeLabel(row.label) && closesAssets(rows, index + 1 + offset, placed));
+}
+
+/** Whether the lines that print a figure add up to `row` in a column where every one of them was read. */
+function addsUp(row: StatementRow, lines: StatementRow[]): boolean {
+  const parts = lines.filter((item) => item.values.some((value) => value !== null));
   if (parts.length === 0) return false;
   return row.values.some((value, column) =>
     value !== null && value !== undefined && parts.every((item) => item.values[column] !== null && item.values[column] !== undefined) &&
@@ -318,6 +340,7 @@ function addsUpUnder(rows: StatementRow[], index: number, under: string, placed:
 function uncaptionedTotal(kind: Statement, rows: StatementRow[], index: number, placed: Map<string, Placement>): { item: string; rule: string } | null {
   const row = rows[index]!;
   if (kind === 'balance') {
+    if (closesAssets(rows, index, placed)) return { item: 'total_assets', rule: 'uncaptioned total of every line of the assets side' };
     const under = placed.get(row.id)?.under;
     if (!under) return null;
     // It must add up: the captioned rows under the heading, down to it, sum to it in a column where

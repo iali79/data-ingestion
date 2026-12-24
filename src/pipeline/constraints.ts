@@ -37,9 +37,9 @@ const NOT_AMOUNT = /\bper share\b|\beps\b|number of (?:ordinary )?shares|weighte
 const EPS_LINE = /^(?:- )?(?:basic|diluted)\b/u;
 const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?`;
 /** The PSX post-2023 subtotal above levies: "Profit before levies and income tax", "Profit before minimum tax differential, final tax and income tax". */
-const PRE_LEVY = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period))?(?: -)? before\b.*\b(?:lev(?:y|ies)|minimum|final)\b`, 'u');
-const PBT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period))?(?: -)? before (?:income )?tax(?:ation)?$`, 'u');
-const PAT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?|for the (?:year|period))$`, 'u');
+const PRE_LEVY = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period|quarter))?(?: -)? before\b.*\b(?:lev(?:y|ies)|minimum|final)\b`, 'u');
+const PBT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period|quarter))?(?: -)? before (?:income )?tax(?:ation)?$`, 'u');
+const PAT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?|for the (?:year|period|quarter))$`, 'u');
 const CLAIMS_TOTAL = /^total (?:equity|capital) and liabilities$|^total liabilities and (?:equity|capital)$/u;
 const LEVY_RULE = LABEL_RULES.income.find((rule) => rule.item === 'levies')!;
 

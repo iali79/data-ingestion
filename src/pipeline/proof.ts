@@ -93,6 +93,19 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
     else if (verdict.standing === 'proven') proven.add(`${kind}|${basis}`);
   }
 
+  /**
+   * The group's and the company's statements of one kind can print the same figures when the
+   * subsidiaries are tiny (OGDC). They are two statements, not one read twice, when they stand on
+   * different pages and another statement of the same two sets prints different figures.
+   */
+  const separateSets = (kind: Statement): boolean => {
+    const pagesOf = (basis: Basis) => tables.filter((item) => KIND[item.statementType] === kind && item.basis === basis).flatMap((item) => item.pages);
+    const group = pagesOf('consolidated');
+    if (pagesOf('unconsolidated').some((page) => group.includes(page))) return false;
+    return PRIMARY.some((other) => other !== kind && proven.has(`${other}|consolidated`) && proven.has(`${other}|unconsolidated`) &&
+      setOf(other, 'consolidated').some((value) => (figure(other, 'unconsolidated', value.key, value.periodEnd, value.months)?.value ?? value.value) !== value.value));
+  };
+
   const explicit = (['consolidated', 'unconsolidated'] as Basis[]).filter((basis) => present.some((item) => item.basis === basis && !isWithheld(item.kind, basis)));
   if (explicit.length === 2) {
     for (const basis of explicit) {
@@ -108,7 +121,7 @@ export function proveFiling(tables: StatementTable[], values: ReportedValue[], p
       const [a, b] = [setOf(kind, 'consolidated'), setOf(kind, 'unconsolidated')];
       if (isWithheld(kind, 'consolidated') || isWithheld(kind, 'unconsolidated')) continue;
       const shared = a.filter((first) => b.some((second) => second.key === first.key && second.periodEnd === first.periodEnd && second.months === first.months));
-      if (shared.length >= 3 && shared.every((first) => { const second = b.find((item) => item.key === first.key && item.periodEnd === first.periodEnd && item.months === first.months)!; return first.value === second.value; })) {
+      if (shared.length >= 3 && !separateSets(kind) && shared.every((first) => { const second = b.find((item) => item.key === first.key && item.periodEnd === first.periodEnd && item.months === first.months)!; return first.value === second.value; })) {
         for (const basis of explicit) withhold(kind, basis, `BA2: the consolidated and unconsolidated ${kind} print the same ${shared.length} figures; which one is which cannot be proven`);
       }
     }

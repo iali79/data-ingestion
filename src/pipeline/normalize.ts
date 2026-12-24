@@ -5,7 +5,7 @@ import { monthsSince } from '../financials/conventions.js';
 import { linesAboveFigures, printedUnit, unitFromShareCapital } from './units.js';
 import type { SelectedStatement } from './classify.js';
 import type { PageTable, PageTables } from './tables.js';
-import { rebuildFromText, settleCaptions } from './fused.js';
+import { printedTogether, rebuildFromText, settleCaptions } from './fused.js';
 
 /**
  * Stage 5a -- a statement's table(s) as rows and dated value columns.
@@ -298,10 +298,10 @@ export function buildStatementTable(
     }
   }
   splitFusedRows(rows, (row) => row.ocr && layoutText(row.page) === null);
-  mergeSplitRows(rows, fromText.rebuilt);
+  mergeSplitRows(rows, fromText.rebuilt, layoutText);
   const settled = settleCaptions(rows, layoutText);
   if (settled.length > 0) problems.push(`${settled.length} row(s) given the caption printed on their line (R10): ${settled.map((row) => row.label || '(no caption)').join('; ').slice(0, 200)}`);
-  problems.push(...settleTotalAssets(statement.statementType, rows));
+  problems.push(...settleSlippedTotals(statement.statementType, rows));
   if (titleExtra.length > 0) title = `${title} ${titleExtra.join(' ')}`.trim();
   // The unit ("Rupees in '000") is printed in the header, the title block, or a body cell of the
   // first row, depending on how the table was drawn.
@@ -320,13 +320,18 @@ export function buildStatementTable(
 }
 
 /**
- * Rule R8: "Total assets" beside the current assets' subtotal, with the total itself uncaptioned on
- * the next row (a caption set a little above its figures; GGL). Moved down only where the
- * arithmetic settles it in every column: the uncaptioned row is this row plus the uncaptioned
- * non-current subtotal above. Left alone, the subtotal went out as the company's total assets.
+ * Rule R8: "Total assets" or "Total liabilities" beside the current items' subtotal, with the total
+ * itself uncaptioned on the next row (a caption set a little above its figures: GGL's assets, OGDC's
+ * liabilities). Moved down only where the arithmetic settles it in every column: the uncaptioned
+ * row is this row plus the uncaptioned non-current subtotal above. Left alone, the subtotal went
+ * out as the company's total.
  */
-export function settleTotalAssets(kind: SelectedStatement['statementType'], rows: StatementRow[]): string[] {
-  const at = kind === 'balance_sheet' ? rows.findIndex((row) => /^total\s+assets$/iu.test(row.label.trim())) : -1;
+export function settleSlippedTotals(kind: SelectedStatement['statementType'], rows: StatementRow[]): string[] {
+  return kind === 'balance_sheet' ? ['assets', 'liabilities'].flatMap((side) => settleSlippedTotal(side, rows)) : [];
+}
+
+function settleSlippedTotal(side: string, rows: StatementRow[]): string[] {
+  const at = rows.findIndex((row) => row.label.trim().toLowerCase().replace(/\s+/gu, ' ') === `total ${side}`);
   const [captioned, next] = [rows[at], rows[at + 1]];
   if (!captioned || !next || next.label || next.page !== captioned.page) return [];
   const adds = (other: StatementRow) =>
@@ -335,7 +340,7 @@ export function settleTotalAssets(kind: SelectedStatement['statementType'], rows
   if (!rows.slice(0, at).some((row) => !row.label && adds(row))) return [];
   next.label = captioned.label;
   captioned.label = '';
-  return ['"Total assets" was printed beside the current assets subtotal; moved to the total below it (R8)'];
+  return [`"Total ${side}" was printed beside the current ${side} subtotal; moved to the total below it (R8)`];
 }
 
 /**
@@ -398,19 +403,22 @@ function captionsOf(label: string, k: number): string[] | null {
  * part of the label and part of the figures ("NET" + "FOREIGN EXCHANGE DIFFERENCES"). Merged only
  * when the two rows' figure cells do not overlap and together fill every column, and the first
  * label is a fragment (at most two words, or ending in a connecting word). The merged row still
- * has to pass the arithmetic checks. Rows rule R4c rebuilt from the text layer are left alone.
+ * has to pass the arithmetic checks. Two uncaptioned halves of a total are merged when the text
+ * layer prints their figures side by side. Rows rule R4c rebuilt from it are left alone.
  */
-function mergeSplitRows(rows: StatementRow[], printed: Set<StatementRow>): void {
+function mergeSplitRows(rows: StatementRow[], printed: Set<StatementRow>, layoutText: (page: number) => string | null): void {
   for (let i = 0; i + 1 < rows.length; i++) {
     const [first, second] = [rows[i]!, rows[i + 1]!];
-    if (first.page !== second.page || second.headings.length > 0 || !first.label || !second.label) continue;
+    if (first.page !== second.page || second.headings.length > 0) continue;
     // Rows rebuilt from the text layer (R4c) are printed lines as printed: never merged.
     if (printed.has(first) || printed.has(second)) continue;
     const words = first.label.split(/\s+/u);
     const fragment = words.length <= 2 || /\b(?:of|the|and|in|at|for|from|to|on|by)$/iu.test(first.label);
     const complementary = first.cells.every((cell, index) => (cell === '') !== (second.cells[index] === ''));
-    if (!fragment || !complementary) continue;
-    first.label = `${first.label} ${second.label}`;
+    if (!complementary) continue;
+    const total = !first.label && !second.label && printedTogether(layoutText(first.page), first.cells.map((cell, index) => cell || second.cells[index]!));
+    if (!total && (!fragment || !first.label || !second.label)) continue;
+    first.label = `${first.label} ${second.label}`.trim();
     first.cells = first.cells.map((cell, index) => cell || second.cells[index]!);
     first.values = first.cells.map(parseFigure);
     first.note = first.note ?? second.note;

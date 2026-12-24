@@ -332,3 +332,18 @@ describe('diagnosis names the closest candidate (P10 companion)', () => {
     expect(diagnoseFiling(input([bare, scan])).statements.balance).toBe('no_pages:scan_strip_rejected');
   });
 });
+
+describe('a balance sheet printed over two pages under the same title', () => {
+  const title = (basis = '') => `Example Fertilizers Limited\n${basis}Statement of Financial Position\nAs at June 30, 2026\n`;
+  const claims = figures(['EQUITY AND LIABILITIES', 'Share capital', 'Unappropriated profit', 'NON-CURRENT LIABILITIES', 'CURRENT LIABILITIES', 'Trade and other payables', 'Short-term borrowings', 'TOTAL EQUITY AND LIABILITIES']);
+  const assets = figures(['ASSETS', 'NON-CURRENT ASSETS', 'Property, plant and equipment', 'CURRENT ASSETS', 'Stock-in-trade', 'Trade debts', 'Cash and bank balances', 'TOTAL ASSETS']);
+  const sheets = (...pages: PageAnalysis[]) => classify(...pages).statements.map((item) => `${item.basis}:${item.pages.join('+')}`);
+
+  it('reads both sides as one statement', () => {
+    expect(sheets(page(1, title() + claims), page(2, title() + assets))).toEqual(['unknown:1+2']);
+  });
+
+  it("does not join the group's sheet to the company's", () => {
+    expect(sheets(page(1, title() + claims), page(2, title('Consolidated ') + assets))).toEqual(['unknown:1', 'consolidated:2']);
+  });
+});

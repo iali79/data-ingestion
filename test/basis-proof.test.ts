@@ -499,3 +499,81 @@ describe('what the heading says is read above the first table row (review fixes 
     expect(classifyPages(analyse([page(1, text)])).statements[0]).toMatchObject({ basis: 'consolidated', signals: [{ source: 'line', basis: 'consolidated' }] });
   });
 });
+
+describe("a plain set of statements beside a consolidated one is the company's own (P12)", () => {
+  const page = (pageNumber: number, text: string): PageAnalysis => ({ pageNumber, kind: 'native', text, overlay: '', textSource: 'pdftotext', chars: text.length, imageCoverage: 0, width: 612, height: 792 });
+  const lines = (captions: string[]) => captions.map((caption, index) => `  ${caption.padEnd(44)} ${index + 1},100    ${index + 1},000`).join('\n');
+  const bodies = {
+    'Statement of Financial Position': lines(['Non-current assets', 'Stock-in-trade', 'Trade debts', 'Cash and bank balances', 'Total assets', 'Share capital', 'Current liabilities', 'Total equity and liabilities']),
+    'Statement of Profit or Loss': lines(['Revenue', 'Cost of sales', 'Gross profit', 'Finance cost', 'Profit before taxation', 'Taxation', 'Profit for the period', 'Earnings per share']),
+    'Statement of Cash Flows': lines(['Cash flows from operating activities', 'Cash generated from operations', 'Net cash generated from operating activities', 'Net cash used in investing activities', 'Net cash used in financing activities', 'Cash and cash equivalents at the end of the period']),
+  };
+  const bases = (titles: string[]) =>
+    classifyPages({ pageCount: titles.length, ms: 0, pages: titles.map((title, index) => page(index + 1, `EXAMPLE REFINERY LIMITED\n${title}\n${bodies[title.replace(/^(?:Consolidated|Unconsolidated) /u, '') as keyof typeof bodies]}`)) })
+      .statements.map((item) => `${item.statementType}:${item.basis}`);
+  const types = Object.keys(bodies);
+
+  it('labels the plain set when all three statements are printed both ways', () => {
+    expect(bases([...types, ...types.map((type) => `Consolidated ${type}`)])).toEqual([
+      'balance_sheet:unconsolidated', 'income_statement:unconsolidated', 'cash_flow:unconsolidated',
+      'balance_sheet:consolidated', 'income_statement:consolidated', 'cash_flow:consolidated',
+    ]);
+  });
+
+  it('leaves it unlabelled when a statement of either set is missing', () => {
+    expect(bases([...types, ...types.slice(0, 2).map((type) => `Consolidated ${type}`)])).toEqual([
+      'balance_sheet:unknown', 'income_statement:unknown', 'cash_flow:unknown', 'balance_sheet:consolidated', 'income_statement:consolidated',
+    ]);
+  });
+});
+
+describe('totals of a balance sheet that prints them without captions', () => {
+  const items = (rows: StatementRow[]) => Object.fromEntries(matchRows('balance', rows).matches.flatMap((match) => match.items.map((item) => [item, match.row.id])));
+
+  it('takes the last line that adds up the whole assets side as total assets', () => {
+    expect(items([
+      row('a1', 'Property, plant and equipment', ['600', '500'], ['ASSETS', 'NON - CURRENT ASSETS']),
+      row('a2', '', ['600', '500']),
+      row('a3', 'Trade debts', ['300', '250'], ['CURRENT ASSETS']),
+      row('a4', '', ['300', '250']),
+      row('a5', '', ['900', '750']),
+      row('a6', 'Assets held for sale', ['100', '50']),
+      row('a7', '', ['1,000', '800']),
+      row('e1', 'Share capital', ['1,000', '800'], ['EQUITY AND LIABILITIES']),
+    ])).toMatchObject({ total_non_current_assets: 'a2', total_current_assets: 'a4', total_assets: 'a7' });
+  });
+
+  it('leaves authorised capital out of equity when its caption wraps', () => {
+    expect(items([
+      row('e1', 'shares of Rs. 10 each', ['5,000', '5,000'], ['EQUITY AND LIABILITIES', 'SHARE CAPITAL AND RESERVES', 'Authorised share capital', '500,000 ordinary']),
+      row('e2', 'Issued, subscribed and paid-up capital', ['1,000', '1,000']),
+      row('e3', 'Unappropriated profit', ['700', '600']),
+      row('e4', '', ['1,700', '1,600']),
+      row('l1', 'Trade and other payables', ['300', '200'], ['CURRENT LIABILITIES']),
+    ])).toMatchObject({ shareholders_equity: 'e4' });
+  });
+});
+
+describe('group and company income statements that print the same figures (BA2)', () => {
+  const on = (page: number, tables: StatementTable[]) => tables.map((item) => ({ ...item, pages: [page] }));
+  const sets = (companyCash: string[], companyAssets: string[], groupPage: number) => [
+    ...on(1, set('unconsolidated', [TITLE('unconsolidated')], { cash: companyCash, assets: companyAssets, end: companyCash })),
+    ...on(groupPage, set('consolidated', [TITLE('consolidated')])),
+  ];
+  const reasons = (tables: StatementTable[]) => prove(tables).reasons.filter((reason) => /print the same/u.test(reason)).map((reason) => reason.split(':')[0]);
+
+  it('publishes both when their balance sheets show two different sets', () => {
+    const tables = sets(['500', '400'], ['1,200', '1,000'], 2);
+    const debts = tables[0]!.rows.find((item) => item.label === 'Trade debts')!;
+    const cash = tables[0]!.rows.find((item) => item.label === 'Cash and bank balances')!;
+    debts.values = [710, 600];
+    cash.values = [490, 400];
+    tables[2]!.rows.forEach((item) => { if (item.values[0] === 500 && /end/u.test(item.label)) item.values = [490, 400]; });
+    expect(reasons(tables)).not.toContain('income|consolidated');
+  });
+
+  it('withholds both when nothing in the filing tells the sets apart, or both were read from one page', () => {
+    expect(reasons(sets(['500', '400'], ['1,200', '1,000'], 2))).toContain('income|consolidated');
+    expect(reasons(sets(['500', '400'], ['1,200', '1,000'], 1))).toContain('income|unconsolidated');
+  });
+});
