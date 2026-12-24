@@ -9,7 +9,8 @@ export type SubmitOutcome = 'accepted' | 'lease_lost' | 'rejected';
 /** Auth failures stop the whole run: retrying with the same identity cannot succeed. */
 export class IngestAuthError extends Error {}
 
-const RETRIES = 3;
+/** About five minutes with the backoff: a site restart must not end a run (ten workers quit in one on 2026-12-24). */
+const RETRIES = 13;
 const REQUEST_TIMEOUT_MS = 60_000;
 
 /**
