@@ -13,6 +13,7 @@ import {
   sideBySideColumns,
   titleBlock,
   titleOffsets,
+  unwrapSideBySideTitles,
 } from '../statements/pages.js';
 import type { DocumentAnalysis, PageAnalysis } from './analyse.js';
 import { basisSignals, independentSignals, type BasisSignal } from './basis.js';
@@ -222,7 +223,8 @@ export function bodyLooksLike(text: string): { type: StatementType; anchors: num
   return found && found.anchors >= BODY_ANCHORS ? found : null;
 }
 
-export function classifyPages(analysis: DocumentAnalysis): Classification {
+export function classifyPages(document: DocumentAnalysis): Classification {
+  const analysis = { ...document, pages: document.pages.map((page) => (page.kind === 'native' ? { ...page, text: unwrapSideBySideTitles(page.text) } : page)) };
   const decisions: PageDecision[] = [];
   const statements: SelectedStatement[] = [];
   const alternates: SelectedStatement[] = [];

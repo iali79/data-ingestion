@@ -127,6 +127,29 @@ function titlesOn(segments: string[]): Array<{ type: StatementType; basis: Conso
   return titles;
 }
 
+/**
+ * Two titles printed side by side, each wrapped over the same lines ("Condensed Interim | Condensed
+ * Interim", "Statement of | Statement of", "Financial Position | Profit or Loss"), put on one line at
+ * their own columns; read line by line, only the left one is a title. Any other text is unchanged.
+ */
+export function unwrapSideBySideTitles(text: string): string {
+  const lines = text.split('\n');
+  const heads = lines.flatMap((line, index) => (line.trim() ? [index] : [])).slice(0, HEADING_LINES).map((index) => ({ index, cells: [...lines[index]!.matchAll(/\S+(?:\s\S+)*/gu)] }));
+  const from = heads.findIndex(({ cells }) => cells.length === 2 && cells[1]!.index - cells[0]!.index >= 40);
+  if (from < 0) return text;
+  const start = heads[from]!.cells[1]!.index;
+  const block: typeof heads = [];
+  for (const head of heads.slice(from)) {
+    if (head.cells.length !== 2 || Math.abs(head.cells[1]!.index - start) > 2) break;
+    block.push(head);
+    const joined = [0, 1].map((side) => block.map(({ cells }) => cells[side]![0].trim()).join(' '));
+    const line = `${joined[0]!.padEnd(start)}${joined[1]!}`;
+    if (block.length < 2 || joined[0]!.length > start - 4 || new Set(titleOffsets(line).map((item) => item.type)).size < 2) continue;
+    return lines.map((old, index) => (index === block[0]!.index ? line : block.some((item) => item.index === index) ? '' : old)).join('\n');
+  }
+  return text;
+}
+
 /** Where each statement title starts on the heading lines that carry two titles side by side. */
 export function titleOffsets(text: string): Array<{ type: StatementType; start: number; lineTitles: number }> {
   const offsets: Array<{ type: StatementType; start: number; lineTitles: number }> = [];

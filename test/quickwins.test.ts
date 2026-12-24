@@ -347,3 +347,14 @@ describe('a balance sheet printed over two pages under the same title', () => {
     expect(sheets(page(1, title() + claims), page(2, title('Consolidated ') + assets))).toEqual(['unknown:1', 'consolidated:2']);
   });
 });
+
+describe('two statements side by side whose titles wrap', () => {
+  const beside = (left: string[], right: string[]) => Array.from({ length: Math.max(left.length, right.length) }, (_, i) => `${(left[i] ?? '').padEnd(110)}${right[i] ?? ''}`).join('\n');
+  const income = figures(['Sales', 'Cost of sales', 'Gross profit', 'Administrative expenses', 'Finance costs', 'Profit before taxation', 'Taxation', 'Earnings per share']);
+  const spread = (right: string[]) => page(1, beside(['Condensed Interim', 'Unconsolidated Statement of', 'Financial Position', ...balanceBody.split('\n')], ['Condensed Interim', 'Unconsolidated Statement of', ...right, ...income.split('\n')]));
+  const found = (item: PageAnalysis) => classify(item).statements.map((statement) => `${statement.statementType}:${statement.basis}:${statement.columns}`);
+
+  it('finds both, each in its own half of the page', () => {
+    expect(found(spread(['Profit or Loss']))).toEqual(['balance_sheet:unconsolidated:0,108', 'income_statement:unconsolidated:108,10000']);
+  });
+});
