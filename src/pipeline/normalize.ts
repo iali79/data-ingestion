@@ -1118,6 +1118,8 @@ function fusedFigures(raw: string): boolean {
   const parts = raw.trim().replace(/\u2212/gu, '-').split(/\s+/u);
   if (parts.length < 2) return false;
   const last = parts.at(-1)!;
+  // "6,3 24": digits set apart by a blank are not one figure either.
+  if (parts.some((part, index) => index > 0 && /^\d/u.test(part) && /\d$/u.test(parts[index - 1]!))) return true;
   const first = parts.slice(0, -1).join('');
   if (!/^\(?-?\d{1,3}(?:,\d{3})+(?:\.\d+)?\)?$/u.test(last)) return false;
   return DASH.test(first) || /\d/u.test(first) && FIGURE.test(first);

@@ -103,14 +103,14 @@ export interface Classification {
  * table (a divider, a contents list); a statement page also prints its own captions.
  */
 const ANCHORS: Record<StatementType, RegExp[]> = {
-  balance_sheet: [/\btotal\s+assets\b/iu, /\bshare\s+capital\b/iu, /\bcurrent\s+liabilities\b/iu, /\bnon[-\s]?current\s+assets\b/iu, /\bequity\s+and\s+liabilities\b/iu, /\btrade\s+debts\b/iu, /\bcash\s+and\s+bank\b/iu],
+  balance_sheet: [/\btotal\s+assets\b/iu, /\bshare\s+capital\b/iu, /\bcurrent\s+liabilities\b/iu, /\bnon[-\s]?current\s+assets\b/iu, /\b(?:equity|capital)\s+(?:and|&)\s+liabilities\b/iu, /\btrade\s+debts\b/iu, /\bcash\s+and\s+bank\b/iu],
   income_statement: [/\bgross\s+(?:profit|loss)\b/iu, /\b(?:profit|loss)\)?\s+before\s+(?:income\s+)?tax/iu, /\b(?:earnings|loss)\)?\s+per\s+(?:share|certificate)\b/iu, /\bcost\s+of\s+(?:sales|revenue|goods)\b/iu, /\b(?:net\s+)?(?:sales|revenue)\b/iu, /\btaxation\b/iu],
   cash_flow: [/\bnet\s+cash\b/iu, /\boperating\s+activities\b/iu, /\binvesting\s+activities\b/iu, /\bfinancing\s+activities\b/iu, /\bcash\s+and\s+cash\s+equivalents\b/iu, /\bcash\s+generated\s+from\s+operations\b/iu],
 };
 
 /** Captions a statement's last page prints; without them the statement continues overleaf. */
 const CLOSING: Record<StatementType, RegExp> = {
-  balance_sheet: /\bequity\s+and\s+liabilities\b|\btotal\s+liabilities\b/iu,
+  balance_sheet: /\b(?:equity|capital)\s+(?:and|&)\s+liabilities\b|\btotal\s+liabilities\b/iu,
   income_statement: /\b(?:earnings|loss)\s+per\s+share\b|\b(?:profit|loss)\s+(?:after\s+tax(?:ation)?|for\s+the\s+(?:year|period|quarter))\b/iu,
   cash_flow: /\bcash\s+and\s+cash\s+equivalents\s+at\s+(?:the\s+)?end\b|\bend\s+of\s+the\s+(?:year|period|quarter)\b/iu,
 };
@@ -118,7 +118,7 @@ const CLOSING: Record<StatementType, RegExp> = {
 /** The assets side of a balance sheet: its totals, or a bank's bare "ASSETS" heading. */
 const ASSETS_SIDE = /\b(?:total|non[-\s]?current|current)\s+assets\b|^\s*assets\s*$/imu;
 
-const CLAIMS_SIDE = /\b(?:non[-\s]*)?current\s+liabilities\b|\bequity\s+and\s+liabilities\b/iu;
+const CLAIMS_SIDE = /\b(?:non[-\s]*)?current\s+liabilities\b|\b(?:equity|capital)\s+(?:and|&)\s+liabilities\b/iu;
 
 const OTHER_TITLES: Array<[PageClass, RegExp]> = [
   ['comprehensive_income', /^statement\s+of\s+(?:other\s+)?comprehensive\s+income\b/iu],

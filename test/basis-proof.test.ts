@@ -692,3 +692,11 @@ it('leaves an exchange line printed above the net change out of the bridge to cl
   expect(flow([fx!, net!, open!, close!])).toEqual(new Set(['cash_flow|unknown']));
   expect(flow([net!, fx!, open!, close!])).toEqual(new Set());
 });
+
+it('reads "CAPITAL & LIABILITIES" as the other side of the sheet', () => {
+  const sheet = [
+    row('e1', 'Share capital', ['400', '300'], ['CAPITAL & LIABILITIES:', 'SHARE CAPITAL AND RESERVES']), row('e2', 'Reserves', ['100', '100']), row('l1', 'Trade & other payables', ['200', '100'], ['CURRENT LIABILITIES:']), row('l2', '', ['700', '500']),
+    row('a1', 'Property, plant & equipment', ['300', '250'], ['PROPERTIES & ASSETS:', 'FIXED CAPITAL EXPENDITURE:']), row('a2', 'Stores & spares', ['100', '50'], ['CURRENT ASSETS:']), row('a3', 'Trade debts', ['300', '200']), row('a4', '', ['700', '500']),
+  ];
+  expect(prove([table('balance_sheet', 'unknown', sheet, [])]).kept).toEqual(new Set(['balance|unknown']));
+});

@@ -147,7 +147,7 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('treasury_stock', /^treasury (?:shares|stock)$/u, { side: 'claims' }),
     rule('minority_interest', /^non[- ]?controlling interests?$/u, { side: 'claims' }),
     rule('total_equity', /^total equity$/u, { side: 'claims' }),
-    rule('shareholders_equity', /^total (?:shareholders'?|owners'?)? ?equity(?: attributable to (?:the )?(?:owners|equity holders|shareholders).*)?$|^equity attributable to (?:the )?(?:owners|equity holders|shareholders)/u, { side: 'claims' }),
+    rule('shareholders_equity', /^(?:share ?holders?'?s?'?|owners?'?s?'?) equity$|^total (?:shareholders'?|owners'?)? ?equity(?: attributable to (?:the )?(?:owners|equity holders|shareholders).*)?$|^equity attributable to (?:the )?(?:owners|equity holders|shareholders)/u, { side: 'claims' }),
     rule('current_portion_lease_liabilities', /^current (?:portion|maturity) of (?:lease liabilit|liabilit(?:y|ies) against assets subject to finance lease)/u, { side: 'claims' }),
     rule('current_portion_long_term_debt', /^current (?:portion|maturity) of long[- ]term (?:financ|loans?|borrow)/u, { side: 'claims' }),
     rule('lease_liabilities_non_current', /^lease liabilit(?:y|ies)$|^liabilit(?:y|ies) against assets subject to finance lease$/u, { side: 'claims', under: 'non_current_liabilities' }),
@@ -210,6 +210,7 @@ export function normalizeLabel(label: string): string {
     .replace(/[‘’`´]/gu, "'")
     .replace(/[“”]/gu, '"')
     .replace(/[–—]/gu, '-')
+    .replace(/\s*&\s*/gu, ' and ')
     .replace(/(?<=\w)[.:](?=\s|$)/gu, '')
     .replace(/^[^a-z(]+/u, '')
     // "long-term" is one word; "stock-in-trade - net" and "trade debts- net" are separated.
@@ -254,7 +255,7 @@ export function placeRows(rows: StatementRow[]): Map<string, Placement> {
       // A side can also open under its own word alone: an insurer prints no "equity and liabilities"
       // heading, and a balance sheet may print its claims first.
       if (/^(?:non[- ]?current |current )?lia[bh]\w+$|^represented by\b/u.test(heading)) side = 'claims';
-      else if (/^(?:(?:non[- ]?current |current |fixed |property (?:and|&) )?assets)$/u.test(heading)) side = 'assets';
+      else if (/^(?:(?:non[- ]?current |current |fixed |propert(?:y|ies) and )?assets)$/u.test(heading)) side = 'assets';
       // "FIXED ASSETS" over the first of the non-current lines (POL) is no heading for them all.
       if (heading === 'fixed assets' && under !== 'non_current_assets') under = undefined;
       if (/operating activities/u.test(heading)) section = 'operating';

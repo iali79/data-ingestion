@@ -173,7 +173,7 @@ describe('scans that lose a line, a comma or half a caption', () => {
     expect(parseFigure(cell)).toBe(value);
   });
 
-  it.each(['10,000 shares', '- 1,289 ee', '8 45,533,482', '1,234 )ee'])('does not read %s as a figure', (cell) => {
+  it.each(['6,3 24', '10,000 shares', '- 1,289 ee', '8 45,533,482', '1,234 )ee'])('does not read %s as a figure', (cell) => {
     expect(parseFigure(cell)).toBeNull();
   });
 
@@ -204,4 +204,8 @@ it.each(['Effect of exchange rate changes on cash and cash equivalents', 'Increa
 
 it('reads captions whose font lost its "ti" ligature', () => {
   expect(items('balance', [row('Trade and other payables', ['200'], ['EQUITY AND LIABILITIES', 'Current Liabili\uFFFDes']), row('Unpaid dividend', ['50']), row('', ['250'])])).toMatchObject({ total_current_liabilities: 250 });
+});
+
+it.each(["Shareholder's Equity", "Shareholders' equity"])('reads "%s" as the equity total', (label) => {
+  expect(items('balance', [row('Reserves', ['300'], ['EQUITY AND LIABILITIES']), row(label, ['300'])])).toMatchObject({ shareholders_equity: 300 });
 });
