@@ -175,12 +175,17 @@ function fromProse(text: string): Entitlements | null {
   return null;
 }
 
-/** "Share Transfer Books ... closed from <date> to <date>", "book closure from <date> to <date>". */
-export function bookClosure(text: string): { from: string; to: string; at: number } | null {
+/**
+ * "Share Transfer Books ... closed from <date> to <date>", "book closure from <date> to <date>", and
+ * for a day or two "closed on <date>[, and <date>]". An end before the start is the company's own slip
+ * (FABL, October 2026: "from November 5, 2026 to November 7, 2025"); the start, which dates the
+ * entitlement, still stands.
+ */
+export function bookClosure(text: string): { from: string; to: string | null; at: number } | null {
   const anchor = /\b(?:share\s+transfer\s+books?|transfer\s+books?|register\s+of\s+(?:members|shareholders)|book\s+closure)\b/giu;
   for (let m = anchor.exec(text); m; m = anchor.exec(text)) {
     const window = text.slice(m.index, m.index + 360);
-    const from = /\b(?:from|w\.?e\.?f\.?|commencing)\b/iu.exec(window);
+    const from = /\b(?:from|w\.?e\.?f\.?|commencing|closed\s+on)\b/iu.exec(window);
     if (!from) continue;
     const dates = findDates(window.slice(from.index));
     const [first, second] = dates;
@@ -189,10 +194,8 @@ export function bookClosure(text: string): { from: string; to: string; at: numbe
       if (loose) return { ...loose, at: m.index };
     }
     if (!first) continue;
-    // A one-day closure is written "on <date>" or "from X to X".
     const to = second && second.at - first.end < 40 ? second.date : first.date;
-    if (to < first.date) continue;
-    return { from: first.date, to, at: m.index };
+    return { from: first.date, to: to < first.date ? null : to, at: m.index };
   }
   return null;
 }

@@ -81,6 +81,15 @@ describe('parsePayoutNotice', () => {
     expect(parsePayoutNotice(text, { title: 'Financial Results for the year ended 30th June 2016' })).toMatchObject({ bookClosureFrom: '2016-10-17', bookClosureTo: '2016-10-29' });
   });
 
+  it.each([
+    ['one day', 'will remain closed on November 11, 2026. Transfers received at the close of business on November 10, 2026 will be treated in time.', '2026-11-11', '2026-11-11'],
+    ['two days', 'will be closed on November 12, 2026, and November 13, 2026 (both days inclusive).', '2026-11-12', '2026-11-13'],
+    ['an end mistyped before the start', 'will be closed from November 5, 2026 to November 7, 2025 (both days inclusive).', '2026-11-05', null],
+  ])('reads a closure of %s', (_name, closure, from, to) => {
+    const text = `recommended the following: (i) Cash Dividend 100% (ii) Bonus Shares Nil (iii) Right Shares Nil The Share Transfer Books of the Company ${closure}`;
+    expect(parsePayoutNotice(text, { title: 'Financial Results' })).toMatchObject({ bookClosureFrom: from, bookClosureTo: to });
+  });
+
   it('returns null for a notice declaring only nils (TGL, April 2015)', () => {
     const text = `recommended the following: i) CASH DIVIDEND: NIL ii) BONUS ISSUE: NIL iii) RIGHT SHARES: NIL iy) OTHER PRICE SENSITIVE INFORMATION: NIL`;
     expect(parsePayoutNotice(text, { title: 'Financial Results for the Quater Ended' })).toBeNull();
