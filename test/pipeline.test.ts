@@ -900,6 +900,40 @@ describe('validation', () => {
     expect(run(['7.00', '8.60'], '2,000')).toEqual([]);
   });
 
+  it('confirms EPS of any size against the listed share count the platform sends (E4)', () => {
+    const run = (eps: string, listedShares: number | null) => {
+      const rows = [row('b', 'Profit before taxation', ['1,000']), row('t', 'Taxation', ['(300)']), row('a', 'Profit for the year', ['700']), row('e', 'Earnings per share - basic and diluted', [eps])];
+      const t = table(rows);
+      return applyChecks(valuesFromMatches('income', t, matchRows('income', rows).matches, new Map(), []), [t], [], undefined, listedShares).filter((value) => value.key === 'eps_basic').map((value) => value.value);
+    };
+    // 700,000 over 14,000,000 shares is 0.05.
+    expect(run('0.05', 14_000_000)).toEqual([0.05]);
+    expect(run('0.06', 14_000_000)).toEqual([]);
+    expect(run('0.05', null)).toEqual([]);
+  });
+
+  it('confirms EPS from a column elsewhere with the same share count (E3), but not from the same column printed twice', () => {
+    const statement = (index: number, basis: 'consolidated' | 'unconsolidated', cells: Record<'before' | 'tax' | 'after' | 'eps', string>) => {
+      const rows = [
+        row('b', 'Profit before taxation', [cells.before]),
+        row('t', 'Taxation', [cells.tax]),
+        row('a', 'Profit for the year', [cells.after]),
+        row('e', 'Earnings per share - basic and diluted', [cells.eps]),
+      ];
+      const t = { ...table(rows), basis, columns: [{ index: 0, header: '2023', periodEnd: '2023-12-31', months: 12, kept: true }] };
+      const values = valuesFromMatches('income', t, matchRows('income', rows).matches, new Map(), []);
+      return { t, values: values.map((value) => ({ ...value, basis, cell: value.cell && { ...value.cell, table: index } })) };
+    };
+    const eps = (...statements: Array<ReturnType<typeof statement>>) =>
+      applyChecks(statements.flatMap(({ values }) => values), statements.map(({ t }) => t), []).filter((value) => value.key === 'eps_basic').map((value) => value.value);
+    const own = { before: '1,000', tax: '(300)', after: '700', eps: '7.00' };
+    // 700,000 / 7.00 and 900,000 / 9.00 are both 100,000 shares.
+    expect(eps(statement(0, 'unconsolidated', own), statement(1, 'consolidated', { before: '1,300', tax: '(400)', after: '900', eps: '9.00' }))).toEqual([7, 9]);
+    // 9.00 misread as 6.00 is 150,000 shares: neither figure is proven.
+    expect(eps(statement(0, 'unconsolidated', own), statement(1, 'consolidated', { before: '1,300', tax: '(400)', after: '900', eps: '6.00' }))).toEqual([]);
+    expect(eps(statement(0, 'unconsolidated', own), statement(1, 'unconsolidated', own))).toEqual([]);
+  });
+
   it('drops negative sale proceeds, a misprint or a shifted row (U4)', () => {
     const rows = [
       row('p', 'Sale proceeds from disposal of operating fixed assets', ['(136,311)'], ['CASH FLOWS FROM INVESTING ACTIVITIES']),

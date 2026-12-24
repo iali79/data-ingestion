@@ -70,8 +70,40 @@ describe('bank line labels', () => {
       ['Earnings per share - basic and diluted - Restated', 'eps_basic+eps_diluted'],
       ['Equity shareholders of the holding company', 'net_income_to_owners'],
       ['Equity holders of the Bank', 'net_income_to_owners'],
+      ['Owners of Example Oilfields Limited (EOL)', 'net_income_to_owners'],
+      ['Profit / (loss) attributable to: Owners of the Holding Company', 'net_income_to_owners'],
+      ['The equity holders of the holding company', 'net_income_to_owners'],
     ];
     for (const [label, item] of cases) expect(itemOf('income', label), label).toBe(item);
+  });
+
+  it('takes the sum, not the continuing profit, where a line proves the discontinued one comes on top (R17)', () => {
+    const rows = (discontinued: string, total: string) => [
+      row('a', 'Profit for the period', ['1,800']),
+      row('b', 'Profit from discontinued operations, net of tax', [discontinued]),
+      row('c', 'Other comprehensive income', ['40']),
+      row('d', '', [total]),
+    ];
+    const profit = (printed: StatementRow[]) => matchRows('income', printed).matches.filter(({ items }) => items.includes('profit_after_tax')).map((match) => match.row.id);
+    expect(profit(rows('19,500', '21,300'))).toEqual(['d']);
+    expect(profit(rows('19,500', '1,840'))).toEqual(['a']);
+    expect(profit(rows('-', '1,800'))).toEqual(['a']);
+  });
+
+  it("takes the owners' share of the profit, not of comprehensive income or of the EPS", () => {
+    const rows = [
+      row('a', 'Profit for the period', ['700']),
+      row('b', 'Owners of the Holding Company', ['600'], ['Attributable to:']),
+      row('c', 'Non-controlling interest', ['100']),
+      row('d', 'Total comprehensive income for the period', ['900']),
+      row('e', 'Owners of the Holding Company', ['750'], ['Attributable to:']),
+      row('f', 'Earnings per share - basic and diluted', []),
+      row('g', 'Attributable to owners of the Holding Company', ['6.00']),
+    ];
+    const ownersRows = (printed: StatementRow[]) => matchRows('income', printed).matches.filter(({ items }) => items.includes('net_income_to_owners')).map((match) => match.row.id);
+    expect(ownersRows(rows)).toEqual(['b']);
+    // Printed below comprehensive income, and misspelt, but still dividing the profit.
+    expect(ownersRows([rows[0]!, rows[3]!, row('h', 'Equity holders of the Holding Company', ['600'], ['PROFIT FOR THE PERIOD ATTRBUTABLE TO:'])])).toEqual(['h']);
   });
 
   it('leaves the lines that are not the item they resemble unmatched', () => {
@@ -199,9 +231,11 @@ describe('a bank profit with a discontinued operation', () => {
     expect(found(['120', '118'])).toEqual([]);
   });
 
-  it('does not take a total under a plain profit line, which is already the year\'s profit', () => {
-    const plain = [row('p1', 'Profit after taxation', ['100', '90']), row('p2', 'Profit from discontinued operations - net of tax', ['15', '10']), row('p3', '', ['115', '100'])];
-    expect(matchRows('income', plain).matches.map((match) => match.row.id)).toEqual(['p1']);
+  it('takes the total under a plain profit line too, once it is the sum', () => {
+    const plain = (total: string[]) => [row('p1', 'Profit after taxation', ['100', '90']), row('p2', 'Profit from discontinued operations - net of tax', ['15', '10']), row('p3', '', total)];
+    const profit = (total: string[]) => matchRows('income', plain(total)).matches.map((match) => match.row.id);
+    expect(profit(['115', '100'])).toEqual(['p3']);
+    expect(profit(['115', '90'])).toEqual(['p1']);
   });
 
   it('delivers the total and does not call it the continuing operations\' profit when derived', () => {

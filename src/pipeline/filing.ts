@@ -8,7 +8,7 @@ import { applyPageHints, applyUnitHint, readHints } from './hints.js';
 import { matchRows, normalizeLabel } from './labels.js';
 import { buildStatementTable, printedYearEnd, type StatementRow, type StatementTable } from './normalize.js';
 import { readNotes } from './notes.js';
-import { readFiscalYearEnd, readTaskPeriod } from './period.js';
+import { readFiscalYearEnd, readListedShares, readTaskPeriod } from './period.js';
 import { subsetPages } from './subset.js';
 import { extractTables, wordReadings, type PageTables, type TableExtraction } from './tables.js';
 import { applyChecks, confirmTotals, valuesFromMatches, type Drop } from './validate.js';
@@ -67,7 +67,7 @@ const KIND = { income_statement: 'income', balance_sheet: 'balance', cash_flow: 
 
 export async function extractFilingFinancials(
   pdf: string,
-  filing: { periodEnded: string; hints?: unknown; reportType?: string; fiscalYearEnd?: unknown },
+  filing: { periodEnded: string; hints?: unknown; reportType?: string; fiscalYearEnd?: unknown; listedShares?: unknown },
   price: PriceLookup,
   workDir: string,
   today: Date = new Date(),
@@ -90,6 +90,7 @@ export async function extractFilingFinancials(
     annual: taskPeriod.periodEnded === null ? filing.reportType === 'annual' : undefined,
     fiscalYearEnd: readFiscalYearEnd(filing.fiscalYearEnd),
   };
+  const listedShares = readListedShares(filing.listedShares);
   const analysis = await time('analyse', () => analysePdf(pdf));
   // A reviewer's hints for this filing, if well-formed for this document (rule H0).
   const hints = readHints(filing.hints, analysis.pageCount);
@@ -124,7 +125,7 @@ export async function extractFilingFinancials(
     const statementTables = buildStatements(chosen.statements, pages, columnsFiling, analysis);
     if (taskPeriod.flag) for (const table of statementTables) table.problems.push(taskPeriod.flag);
     applyUnitHint(statementTables, hints);
-    const verified = await verifyStatements(statementTables, drops, (suspect, cells) => rereadCells(pdf, analysis, suspect, cells, path.join(workDir, 'reread')));
+    const verified = await verifyStatements(statementTables, drops, (suspect, cells) => rereadCells(pdf, analysis, suspect, cells, path.join(workDir, 'reread')), listedShares);
     // The gate runs here, before the fallback below looks at what was delivered: a statement it
     // withholds delivered nothing, and its alternate page deserves a reading.
     const proved = proveStatements(chosen, pages, columnsFiling, analysis, verified, hints?.unitScale);
@@ -279,9 +280,9 @@ function layoutText(analysis: DocumentAnalysis | null): (page: number) => string
  * and their order fixes each value's `cell.table`. Notes are not read here: they need the page
  * grids and text, and reconcile against the values this returns (see `readNotes`).
  */
-export function validateStatements(tables: StatementTable[], drops: Drop[], readings?: ReadonlyMap<string, Reading[]>): { values: ReportedValue[]; summaries: StatementSummary[] } {
+export function validateStatements(tables: StatementTable[], drops: Drop[], readings?: ReadonlyMap<string, Reading[]>, listedShares: number | null = null): { values: ReportedValue[]; summaries: StatementSummary[] } {
   const { values, summaries } = matchStatements(tables, drops);
-  return { values: applyChecks(values, tables, drops, readings), summaries };
+  return { values: applyChecks(values, tables, drops, readings, listedShares), summaries };
 }
 
 /** Second readings of suspect cells, by cell key (reread.ts in production; none offline for OCR pages). */
@@ -310,7 +311,7 @@ export interface Verified {
  * A corrected figure carries an "R7" entry in its checks with the reading it replaced, so the
  * review panel shows what was changed and why.
  */
-export async function verifyStatements(tables: StatementTable[], drops: Drop[], reread: Rereader | null): Promise<Verified> {
+export async function verifyStatements(tables: StatementTable[], drops: Drop[], reread: Rereader | null, listedShares: number | null = null): Promise<Verified> {
   const first = matchStatements(tables, []);
   const constraints = buildConstraints(tables, first.values);
   const suspects = new Map<string, CellRef>();
@@ -330,7 +331,7 @@ export async function verifyStatements(tables: StatementTable[], drops: Drop[], 
     ({ corrections, unresolved } = repairCells(tables, constraints, readings));
     if (corrections.length > 0) tables = applyCorrections(tables, corrections);
   }
-  const { values, summaries } = validateStatements(tables, drops, readings);
+  const { values, summaries } = validateStatements(tables, drops, readings, listedShares);
   for (const value of values) {
     if (value.repaired) {
       const from = value.repaired.from === null ? 'unreadable' : String(value.repaired.from);

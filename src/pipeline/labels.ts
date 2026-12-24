@@ -87,6 +87,9 @@ const cashAt = (when: string) => String.raw`^${CASH_HELD}(?:,| -)? (?:(?:as )?at
 
 const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?`;
 
+/** "Share of profit attributable to:" run into the caption below it. */
+const ATTRIBUTABLE = String.raw`(?:(?:share of )?(?:${PROFIT} )?attributable to:? )?`;
+
 /**
  * How a bank names the price of money, alone or in the slashed form conventional and Islamic
  * banks print: "mark-up", "mark-up / interest", "profit / return", "mark-up / return / interest".
@@ -115,8 +118,9 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('profit_before_tax', new RegExp(String.raw`^${PROFIT} before (?:income )?tax(?:ation)?(?: from continuing operations)?$`, 'u')),
     rule('taxation', /^(?:taxation|income tax(?: expense)?|tax(?:ation)? (?:expense|charge)|provision for taxation)(?: - net| for the (?:year|period|quarter))?(?: \(?(?:expense|charge)\)? ?\/ ?\(?credit\)?| \(?credit\)? ?\/ ?\(?(?:expense|charge)\)?)?$/u),
     rule('profit_after_tax', new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?(?: for the (?:year|period|quarter))?|for the (?:year|period|quarter))$`, 'u')),
-    rule('net_income_to_owners', /^(?:equity (?:holders|shareholders)|owners|shareholders) of the (?:parent|holding company|company|bank)$/u),
-    rule('net_income_to_minority', /^non[- ]?controlling interests?$/u),
+    // Many groups print their own name: "Owners of Pakistan Oilfields Limited (POL)".
+    rule('net_income_to_owners', new RegExp(String.raw`^${ATTRIBUTABLE}(?:the )?(?:equity (?:holders|shareholders)|owners|shareholders) of (?:the )?(?:parent(?: company)?|holding(?: company| co)?|company|bank|group|[a-z][a-z ]+ (?:limited|ltd)(?: \([a-z]+\))?(?: - holding company)?)$`, 'u')),
+    rule('net_income_to_minority', new RegExp(String.raw`^${ATTRIBUTABLE}non(?:[- ]| - )?controlling interests?$`, 'u')),
     rule('eps_basic', new RegExp(String.raw`^(?:(?:basic|diluted)(?: and (?:basic|diluted))? )?${PROFIT} per share\b`, 'u')),
   ],
   balance: [
@@ -326,9 +330,60 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
     match.row = total;
     match.rule = 'the uncaptioned line that closes the section';
   }
-  const earlier = kind === 'balance' ? [] : earlierStages(matches);
+  const whole = kind === 'income' ? wholeProfit(rows, matches) : null;
+  if (whole) {
+    matches.splice(matches.indexOf(whole.continuing), 1);
+    unmatched.push(whole.continuing.row);
+    if (!matches.some((match) => match.items.includes('profit_after_tax'))) {
+      matches.push({ row: whole.total, items: ['profit_after_tax'], rule: 'total of continuing and discontinued profit' });
+    }
+  }
+  const earlier = kind === 'balance' ? [] : [...earlierStages(matches), ...(kind === 'income' ? otherShares(rows, matches) : [])];
   return { matches: matches.filter((match) => !earlier.includes(match)), unmatched: [...unmatched, ...earlier.map((match) => match.row)] };
 }
+
+/**
+ * Rule R17: "Profit for the period" with "Profit from discontinued operations" straight under it, and a
+ * line further down that is their sum in every column. That line is the net profit and the first is the
+ * continuing operations' alone, whatever its caption says (NATF earned ten times more from the business
+ * it sold). Without such a line the discontinued result may be a part already included, so nothing changes.
+ */
+function wholeProfit(rows: StatementRow[], matches: Match[]): { continuing: Match; total: StatementRow } | null {
+  for (const continuing of matches.filter(({ items }) => items.includes('profit_after_tax'))) {
+    const at = rows.indexOf(continuing.row);
+    const discontinued = rows[at + 1];
+    if (!discontinued || !DISCONTINUED_RESULT.test(normalizeLabel(discontinued.label)) || !discontinued.values.some((value) => value)) continue;
+    const total = rows.slice(at + 2).find((row) => row.values.some((value) => value) && row.values.every((value, column) =>
+      value === null ? (continuing.row.values[column] ?? null) === null : Math.abs((continuing.row.values[column] ?? 0) + (discontinued.values[column] ?? 0) - value) <= 1));
+    if (total) return { continuing, total };
+  }
+  return null;
+}
+
+const ATTRIBUTION = new Set(['net_income_to_owners', 'net_income_to_minority']);
+
+/**
+ * The owners' and minority's lines that divide something other than the profit. The same captions
+ * return under "Total comprehensive income attributable to:" and under "Earnings per share
+ * attributable to:", so the line last named above them says what they divide.
+ */
+function otherShares(rows: StatementRow[], matches: Match[]): Match[] {
+  const byRow = new Map(matches.map((match) => [match.row.id, match]));
+  const others: Match[] = [];
+  let dividesProfit = true;
+  for (const row of rows) {
+    const match = byRow.get(row.id);
+    const attribution = match?.items.some((item) => ATTRIBUTION.has(item)) ? match : undefined;
+    for (const text of [...row.headings, row.label].map(normalizeLabel)) {
+      if (/comprehensive|per share/u.test(text)) dividesProfit = false;
+      else if (/\b(?:profit|loss)\b.*\battri?butable to\b/u.test(text) || match?.items.includes('profit_after_tax')) dividesProfit = true;
+    }
+    if (attribution && !dividesProfit) others.push(attribution);
+  }
+  return others;
+}
+
+const DISCONTINUED_RESULT = /^(?:\(?profit|loss|income)\)?.*\bdiscontinued operations?\b/u;
 
 /** The caption of the stage an item is defined at, when a statement prints the item at two. */
 const DEFINED_STAGE: Record<string, RegExp> = {
@@ -539,7 +594,7 @@ function closesDiscontinued(rows: StatementRow[], index: number): boolean {
   const discontinued = rows[index - 1];
   const continuing = rows[index - 2];
   if (!discontinued || !continuing) return false;
-  if (!/^(?:\(?profit|loss|income)\)?.*\bdiscontinued operations?\b/u.test(normalizeLabel(discontinued.label))) return false;
+  if (!DISCONTINUED_RESULT.test(normalizeLabel(discontinued.label))) return false;
   if (!/^(?:\(?profit|loss|income)\)?.*\bafter tax(?:ation)? from continuing operations$/u.test(normalizeLabel(continuing.label))) return false;
   const printed = row.values.flatMap((value, column) => (value === null || value === undefined ? [] : [column]));
   return printed.length > 0 && printed.every((column) => {

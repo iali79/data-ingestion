@@ -206,7 +206,7 @@ function evidence(row: StatementRow, rule?: string): string {
  *
  * `readings` are the second readings of cells, by cell key (reread.ts).
  */
-export function applyChecks(values: ReportedValue[], tables: StatementTable[], drops: Drop[], readings: ReadonlyMap<string, Reading[]> = new Map()): ReportedValue[] {
+export function applyChecks(values: ReportedValue[], tables: StatementTable[], drops: Drop[], readings: ReadonlyMap<string, Reading[]> = new Map(), listedShares: number | null = null): ReportedValue[] {
   const removed = new Set<ReportedValue>();
   const confirm = (value: ReportedValue, id: string) => {
     value.checks = [...new Set([...(value.checks ?? []), id.slice(0, 80)])];
@@ -239,7 +239,7 @@ export function applyChecks(values: ReportedValue[], tables: StatementTable[], d
     }
   }
 
-  confirmEps(values, removed);
+  confirmEps(values, removed, listedShares);
 
   // V7: a scan's last digit can be misread by less than the allowance for rounding, and every sum
   // still closes within it. Read by OCR, a figure needs one relation that closes exactly, or a second
@@ -283,44 +283,59 @@ function runsBetweenProfits(tables: StatementTable[], constraint: Constraint, ch
 /** Items U3 delivers as positive expenses that can be credits. */
 const CREDITABLE = new Set(['taxation', 'levies']);
 
+interface EpsReading {
+  eps: ReportedValue;
+  /** The share counts this EPS and its profit allow, given the rounding of the EPS. */
+  low: number;
+  high: number;
+}
+
 /**
  * E1: earnings per share are profit attributable to owners over the weighted number of shares, so
  * every column of the same statement implies the same share count (comparatives are restated for
  * bonus and right issues). Each EPS printed to two decimals gives an interval of share counts;
  * when two or more columns' intervals overlap, the EPS figures and the profits agree with each
  * other, and the EPS figures are confirmed. EPS below 0.10 in size is too coarse to prove
- * anything (its rounding alone is 5%) and is not used.
+ * anything (its rounding alone is 5%) and is not used there.
  */
-function confirmEps(values: ReportedValue[], removed: Set<ReportedValue>): void {
+function confirmEps(values: ReportedValue[], removed: Set<ReportedValue>, listedShares: number | null): void {
   const live = values.filter((value) => !removed.has(value) && value.statement === 'income');
-  for (const key of ['eps_basic', 'eps_diluted']) {
-    const groups = new Map<string, Array<[number, number, ReportedValue]>>();
-    for (const eps of live.filter((value) => value.key === key && Math.abs(value.value) >= 0.1)) {
-      const same = (item: string) => live.find((value) => value.key === item && value.periodEnd === eps.periodEnd && value.months === eps.months && value.basis === eps.basis && value.checks?.length);
-      const profit = same('net_income_to_owners') ?? same('profit_after_tax');
+  // The company's own statements and the group's both print the capital of the one listed company.
+  const paidUp = values.filter((value) => value.key === 'share_capital' && value.checks?.length && !removed.has(value)).map((value) => value.value / USUAL_PAR);
+  // The owners' profit is what EPS should divide, but some groups divide the whole profit (FFC, 2025).
+  for (const profitItem of ['net_income_to_owners', 'profit_after_tax']) for (const key of ['eps_basic', 'eps_diluted']) {
+    const readings: EpsReading[] = [];
+    for (const eps of live.filter((value) => value.key === key)) {
+      const profit = live.find((value) => value.key === profitItem && value.periodEnd === eps.periodEnd && value.months === eps.months && value.basis === eps.basis && value.checks?.length);
       if (!profit || profit.value === 0 || Math.sign(profit.value) !== Math.sign(eps.value)) continue;
-      const low = Math.abs(profit.value) / (Math.abs(eps.value) + 0.005);
-      const high = Math.abs(profit.value) / (Math.abs(eps.value) - 0.005);
-      const group = `${eps.basis}|${eps.cell?.table ?? ''}`;
-      groups.set(group, [...(groups.get(group) ?? []), [low, high, eps]]);
+      const size = Math.abs(eps.value);
+      // E4: a share count known from outside the filing leaves one possible EPS, so the figure is
+      // checked to its last digit however small it is.
+      if (listedShares && Math.round(profit.value / listedShares * 100) === Math.round(eps.value * 100)) eps.checks = [...new Set([...(eps.checks ?? []), 'E4 profit over listed shares'])];
+      if (size < 0.1) continue;
+      readings.push({ eps, low: Math.abs(profit.value) / (size + 0.005), high: Math.abs(profit.value) / (size - 0.005) });
     }
-    for (const intervals of groups.values()) {
-      if (intervals.length < 2) continue;
-      const low = Math.max(...intervals.map(([l]) => l));
-      const high = Math.min(...intervals.map(([, h]) => h));
-      if (low > high) continue;
-      for (const [, , eps] of intervals) eps.checks = [...new Set([...(eps.checks ?? []), 'E1 same share count in every column'])];
+    for (const statement of new Set(readings.map(({ eps }) => `${eps.basis}|${eps.cell?.table ?? ''}`))) {
+      const group = readings.filter(({ eps }) => `${eps.basis}|${eps.cell?.table ?? ''}` === statement);
+      if (group.length < 2 || Math.max(...group.map(({ low }) => low)) > Math.min(...group.map(({ high }) => high))) continue;
+      for (const { eps } of group) eps.checks = [...new Set([...(eps.checks ?? []), 'E1 same share count in every column'])];
     }
-    // E2: columns with different share counts (a right issue, a loss-making comparative) prove nothing
-    // to each other, but one of them can still be the paid-up capital at the usual par of Rs 10.
-    for (const intervals of groups.values()) for (const [low, high, eps] of intervals) {
-      if (eps.checks?.length || Math.abs(eps.value) < E2_MIN_EPS) continue;
-      const shares = values.filter((value) => value.key === 'share_capital' && value.basis === eps.basis && value.checks?.length && !removed.has(value)).map((value) => value.value / USUAL_PAR);
-      if (shares.some((count) => count >= low && count <= high)) eps.checks = ['E2 profit over paid-up shares'];
+    // E2 and E3: columns that do not all agree (a right issue, a loss-making comparative) say nothing
+    // together, but one of them can still match the paid-up capital, or a column elsewhere.
+    const precise = readings.filter(({ eps }) => Math.abs(eps.value) >= PRECISE_EPS);
+    for (const { eps, low, high } of precise) {
+      if (eps.checks?.length) continue;
+      if (paidUp.some((count) => count >= low && count <= high)) eps.checks = ['E2 profit over paid-up shares'];
+      else if (precise.some((other) => isAnotherColumn(eps, other.eps) && other.low !== low && other.low <= high && low <= other.high)) eps.checks = ['E3 same share count in another column'];
     }
   }
 }
 
+/** The same column printed twice proves nothing, whether or not both copies name their basis. */
+function isAnotherColumn(one: ReportedValue, other: ReportedValue): boolean {
+  return one.periodEnd !== other.periodEnd || one.months !== other.months || one.basis !== other.basis;
+}
+
 const USUAL_PAR = 10;
 /** Below this the rounding of the EPS alone spans more than 2% of share counts, and a coincidence is likely. */
-const E2_MIN_EPS = 0.5;
+const PRECISE_EPS = 0.5;

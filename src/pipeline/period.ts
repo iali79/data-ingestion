@@ -38,6 +38,10 @@ export function readTaskPeriod(periodEnded: unknown, today: Date): TaskPeriod {
  * last day is accepted (some filers end on the 28th): the hint says where the year ends, the
  * printed columns still have to agree with it.
  */
+export function readListedShares(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+}
+
 export function readFiscalYearEnd(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const match = /^(\d{2})-(\d{2})$/u.exec(raw.trim());

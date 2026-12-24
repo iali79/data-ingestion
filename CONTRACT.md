@@ -56,6 +56,9 @@ response body is wrapped in `data`:
 - A `financial_statement` context may also carry `fiscalYearEnd`: the company's financial year-end as
   `"MM-DD"` (`"06-30"`). Optional; absent or malformed, the extractor behaves as before. It dates interim
   columns only where the balance sheet cannot give the year-end (RULEBOOK.md C13).
+- A `financial_statement` context may also carry `listedShares`: the company's listed ordinary shares, a
+  whole number. Optional; absent or malformed, the extractor behaves as before. It can only confirm a
+  printed EPS, never change or drop one (RULEBOOK.md E4).
 - When `periodEnded` cannot be real (a year outside 2000 to next year, or a date that is not a calendar
   day) the extractor reads the filing's period as unknown, invents none, and reports it in `log.flags`
   (RULEBOOK.md C14). The server should correct its own record.

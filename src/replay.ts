@@ -350,6 +350,7 @@ export interface ReplayOptions {
   reclassify?: boolean;
   /** The filing's period ("2025", "2026-03-31"), from its payload; needed to rebuild. */
   periodEnded?: string | null;
+  listedShares?: number;
 }
 
 /** Stage 6 onward for one saved filing, as extractFilingFinancials runs it (stage 5 onward with `rebuild`). */
@@ -378,7 +379,7 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
   };
   const read = async (from: PageTables[]) => {
     const drops: Drop[] = [];
-    const verified = await verifyStatements(tables(from), drops, reread);
+    const verified = await verifyStatements(tables(from), drops, reread, options.listedShares);
     return { drops, verified, proved: proveStatements(classification, from, period, analysis, verified) };
   };
   let current = await read(pages);
