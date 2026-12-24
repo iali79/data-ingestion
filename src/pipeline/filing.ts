@@ -6,7 +6,7 @@ import { analysePdf, ocrWholePages, readDrawnStatements, readUnreadablePages, ty
 import { classifyPages, type Classification, type SelectedStatement } from './classify.js';
 import { applyPageHints, applyUnitHint, readHints } from './hints.js';
 import { matchRows, normalizeLabel } from './labels.js';
-import { buildStatementTable, printedYearEnd, type StatementTable } from './normalize.js';
+import { buildStatementTable, printedYearEnd, type StatementRow, type StatementTable } from './normalize.js';
 import { readNotes } from './notes.js';
 import { readFiscalYearEnd, readTaskPeriod } from './period.js';
 import { subsetPages } from './subset.js';
@@ -279,9 +279,9 @@ function layoutText(analysis: DocumentAnalysis | null): (page: number) => string
  * and their order fixes each value's `cell.table`. Notes are not read here: they need the page
  * grids and text, and reconcile against the values this returns (see `readNotes`).
  */
-export function validateStatements(tables: StatementTable[], drops: Drop[]): { values: ReportedValue[]; summaries: StatementSummary[] } {
+export function validateStatements(tables: StatementTable[], drops: Drop[], readings?: ReadonlyMap<string, Reading[]>): { values: ReportedValue[]; summaries: StatementSummary[] } {
   const { values, summaries } = matchStatements(tables, drops);
-  return { values: applyChecks(values, tables, drops), summaries };
+  return { values: applyChecks(values, tables, drops, readings), summaries };
 }
 
 /** Second readings of suspect cells, by cell key (reread.ts in production; none offline for OCR pages). */
@@ -319,15 +319,18 @@ export async function verifyStatements(tables: StatementTable[], drops: Drop[], 
     const r = residual(tables, constraint);
     const unreadable = r === null && constraint.terms.some((term) => cellValue(tables, term.cell) === null && printedText(tables, term.cell) !== '');
     if (unreadable || (r !== null && Math.abs(r) > constraint.tolerance)) for (const term of constraint.terms) suspects.set(cellKey(term.cell), term.cell);
+    // V7: a scanned figure whose sum closes only within rounding stands when a second engine reads it the same.
+    else if (r !== null && Math.abs(r) >= 0.5) for (const term of constraint.terms) if (rowOf(tables, term.cell)?.ocr) suspects.set(cellKey(term.cell), term.cell);
   }
   let corrections: Correction[] = [];
   let unresolved: RepairResult['unresolved'] = [];
+  let readings = new Map<string, Reading[]>();
   if (suspects.size > 0) {
-    const readings = reread ? await reread(tables, [...suspects.values()]).catch(() => new Map<string, Reading[]>()) : new Map<string, Reading[]>();
+    if (reread) readings = await reread(tables, [...suspects.values()]).catch(() => new Map<string, Reading[]>());
     ({ corrections, unresolved } = repairCells(tables, constraints, readings));
     if (corrections.length > 0) tables = applyCorrections(tables, corrections);
   }
-  const { values, summaries } = validateStatements(tables, drops);
+  const { values, summaries } = validateStatements(tables, drops, readings);
   for (const value of values) {
     if (value.repaired) {
       const from = value.repaired.from === null ? 'unreadable' : String(value.repaired.from);
@@ -399,8 +402,12 @@ function swapStatement(classification: Classification, statement: SelectedStatem
 /** The ingest API's limit on a figure's checks (financialsPayloadProblems). */
 const MAX_CHECKS = 20;
 
+function rowOf(tables: StatementTable[], cell: CellRef): StatementRow | undefined {
+  return tables[cell.table]?.rows.find((row) => row.id === cell.row);
+}
+
 function printedText(tables: StatementTable[], cell: CellRef): string {
-  return tables[cell.table]?.rows.find((row) => row.id === cell.row)?.cells[cell.column]?.trim() ?? '';
+  return rowOf(tables, cell)?.cells[cell.column]?.trim() ?? '';
 }
 
 /** Matched rows to reported values, table by table (R1-R5, A1, U1-U4), deduplicated; no identities yet. */

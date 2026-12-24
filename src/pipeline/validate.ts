@@ -2,7 +2,7 @@ import type { Statement } from '../financials/definitions.js';
 import type { ReportedValue } from '../financials/derive.js';
 import { EXPENSES, NON_NEGATIVE, PER_SHARE } from '../financials/conventions.js';
 import { buildConstraints } from './constraints.js';
-import { cellKey, cellValue, holds, residual, type Constraint, type Term } from './constraint-types.js';
+import { cellKey, cellValue, holds, residual, type Constraint, type Term, type Reading } from './constraint-types.js';
 import { isAuthorisedCapital, normalizeLabel, type Match } from './labels.js';
 import type { StatementRow, StatementTable } from './normalize.js';
 
@@ -203,8 +203,10 @@ function evidence(row: StatementRow, rule?: string): string {
  *   identity holds only with the credit sign, that sign is the figure (U3 note in RULEBOOK.md).
  * - V6: a figure is delivered only when at least one relation confirms it, whether it was read
  *   from a text layer or by OCR. A figure no arithmetic touches is not verified.
+ *
+ * `readings` are the second readings of cells, by cell key (reread.ts).
  */
-export function applyChecks(values: ReportedValue[], tables: StatementTable[], drops: Drop[]): ReportedValue[] {
+export function applyChecks(values: ReportedValue[], tables: StatementTable[], drops: Drop[], readings: ReadonlyMap<string, Reading[]> = new Map()): ReportedValue[] {
   const removed = new Set<ReportedValue>();
   const confirm = (value: ReportedValue, id: string) => {
     value.checks = [...new Set([...(value.checks ?? []), id.slice(0, 80)])];
@@ -240,10 +242,16 @@ export function applyChecks(values: ReportedValue[], tables: StatementTable[], d
   confirmEps(values, removed);
 
   // V7: a scan's last digit can be misread by less than the allowance for rounding, and every sum
-  // still closes within it. Read by OCR, a figure needs one relation that closes exactly.
+  // still closes within it. Read by OCR, a figure needs one relation that closes exactly, or a second
+  // engine that reads the same digits.
   for (const value of values) {
     if (removed.has(value) || !value.checks?.length || exact.has(value) || PER_SHARE.has(value.key) || !value.cell) continue;
     if (!tables[value.cell.table]?.rows.find((row) => row.id === value.cell!.row)?.ocr) continue;
+    const second = readings.get(cellKey(value.cell)) ?? [];
+    if (second.length > 0 && second.every((reading) => reading.value === cellValue(tables, value.cell!))) {
+      confirm(value, 'V7 second reading agrees');
+      continue;
+    }
     removed.add(value);
     drops.push({ item: value.key, reason: `V7: read from a scan, and its sums close only within rounding (${value.periodEnd}${value.months ? `/${value.months}` : ''})` });
   }

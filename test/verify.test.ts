@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { verifyStatements } from '../src/pipeline/filing.js';
 import { parseFigure, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
+import { cellKey } from '../src/pipeline/constraint-types.js';
 import type { Drop } from '../src/pipeline/validate.js';
 
 function row(id: string, label: string, cells: string[]): StatementRow {
@@ -73,5 +74,29 @@ describe('verify and repair (stage 6b)', () => {
     });
     expect(asked.every((cell) => cell.endsWith(':0'))).toBe(true);
     expect(asked).toContain('p5.r3:0');
+  });
+});
+
+describe('a scanned figure whose sums close only within rounding (V7)', () => {
+  // 10,000 - 6,000 is printed as 4,001: one rupee of rounding, or one misread last digit.
+  const rounded = () => income([
+    row('p5.r1', 'Revenue', ['10,000', '9,000']),
+    row('p5.r2', 'Cost of sales', ['(6,000)', '(5,500)']),
+    row('p5.r3', 'Gross profit', ['4,001', '3,500']),
+  ]);
+  const delivered = async (gross: number[]) => {
+    const second: Record<string, number[]> = { 'p5.r1': [10_000], 'p5.r2': [-6_000], 'p5.r3': gross };
+    const verified = await verifyStatements([rounded()], [], async (_tables, cells) =>
+      new Map(cells.filter((cell) => cell.column === 0).map((cell) => [cellKey(cell), second[cell.row]!.map((value, index) => ({ value, source: index ? 'ocr-digits' as const : 'ocr-300' as const, text: String(value) }))])));
+    return verified.values.filter((value) => value.periodEnd === '2025-06-30').map((value) => `${value.key} ${value.value}`).sort();
+  };
+
+  it('is delivered when a second engine reads the same digits', async () => {
+    expect(await delivered([4_001])).toEqual(['cost_of_sales 6000000', 'gross_profit 4001000', 'revenue 10000000']);
+  });
+
+  it('is held when any second reading differs, or there is none', async () => {
+    expect(await delivered([4_001, 4_007])).toEqual(['cost_of_sales 6000000', 'revenue 10000000']);
+    expect(await delivered([])).toEqual(['cost_of_sales 6000000', 'revenue 10000000']);
   });
 });
