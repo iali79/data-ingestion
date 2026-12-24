@@ -258,6 +258,8 @@ export function buildStatements(
   inheritUnits(out);
   const { values } = matchStatements(out, []);
   settleUnits(out, values, sharedFigures(out, values), filing.listedShares);
+  // Two headings that disagreed may agree now, and give the statements that print none their unit.
+  inheritUnits(out);
   return out;
 }
 
@@ -452,11 +454,12 @@ function pageEvidence(pageNumber: number, analysis: DocumentAnalysis, tables: St
  */
 function inheritUnits(tables: StatementTable[]): void {
   const printed = new Set(tables.filter((table) => table.unitPrinted).map((table) => table.unitScale));
-  for (const table of tables.filter((item) => !item.unitPrinted)) {
+  for (const table of tables.filter((item) => !item.unitPrinted && item.unitAssumed !== false)) {
     if (printed.size === 1) {
+      table.unitAssumed = false;
       table.unitScale = [...printed][0]!;
       table.problems.push(`no unit printed; took x${table.unitScale} from the filing's other statements`);
-    } else {
+    } else if (!table.unitAssumed) {
       table.unitAssumed = true;
       table.problems.push(printed.size > 1 ? 'no unit printed, and the other statements disagree' : 'no unit printed on any statement');
     }

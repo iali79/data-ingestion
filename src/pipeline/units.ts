@@ -77,8 +77,16 @@ const FEWEST_SHARES = 500_000;
 const USUAL_PAR = 10;
 /** Below this the EPS's own rounding leaves the share count too loose to say anything. */
 const LEAST_EPS = 0.05;
+/** At this size the EPS's rounding leaves 5% of share counts, far too few for a unit to pass by chance. */
+const TELLING_EPS = 0.1;
 /** Two statements printing the same small number is chance. */
 const TELLING_DIGITS = 1_000;
+const UNITS = [1, 1_000, 1_000_000] as const;
+/**
+ * Profit over EPS is at most this many times today's share count: bonuses and splits make counts
+ * grow, and the few that fell (a consolidation, a cancelled holding) fell far less.
+ */
+const MOST_SHRUNK = 100;
 
 /** A figure two statements of one filing both print: the profit a cash flow starts from, the closing cash. */
 export interface SharedFigure {
@@ -86,65 +94,87 @@ export interface SharedFigure {
   printed: [number, number];
 }
 
+type Range = [low: number, high: number];
+
 /**
- * Rules U6 and U7: a heading of plain "Rupees" over figures in thousands. The figures' own sizes
- * give it away: profit over earnings per share is a share count no listed company has (U6), and
- * two statements printing the same digits for one figure are in one unit (U7). Rule U8 is the
- * reverse, a heading of thousands over figures in full rupees, which only the listed share count shows.
+ * The figures' own sizes against the unit in the heading, which can be missing or plain wrong.
+ *
+ * U8: the listed share count proves the unit. The paid-up capital at Rs 10 a share is that count to
+ *     the last share, or profit over EPS is; in one unit only, since units are a thousand apart.
+ * U9: profit over EPS leaves over a hundred times the listed count: the unit is too large, and the
+ *     one that leaves a possible count is the right one.
+ * U6: profit over EPS is a share count no listed company has, and the paid-up capital agrees.
+ * U10: the paid-up capital gives the income statement's own share count in one unit only.
+ * U7: two statements printing the same digits for one figure are in one unit.
  */
 export function settleUnits(tables: StatementTable[], values: ReportedValue[], shared: SharedFigure[], listedShares: number | null = null): void {
-  if (listedShares) overruleThousands(tables, values, shared, listedShares);
-  const inThousands = (index: number, why: string) => {
+  const asRead = tables.map((table) => table.unitScale);
+  const settled = new Set<number>();
+  const settle = (index: number, unit: Unit, why: string) => {
     const table = tables[index]!;
-    table.problems.push(`the page prints x${table.unitScale}, but ${why}: read as x1000`);
-    table.unitScale = 1_000;
+    settled.add(index);
+    [table.unitPrinted, table.unitAssumed] = [true, false];
+    if (table.unitScale === unit) return;
+    table.problems.push(`the page prints x${table.unitScale}, but ${why}: read as x${unit}`);
+    if (unit < table.unitScale) table.unitOverruled = true;
+    table.unitScale = unit;
   };
-  const counts = tables.map((table, index) => (table.unitScale === 1 ? impliedShares(values.filter((value) => value.cell?.table === index)) : []));
-  const tooFew = (index: number) => counts[index]!.length > 0 && counts[index]!.every(([, high]) => high < FEWEST_SHARES);
-  for (const [index, table] of tables.entries()) {
-    if (!tooFew(index)) continue;
-    const capital = values.filter((value) => value.key === 'share_capital' && value.basis === table.basis && tables[value.cell!.table]!.unitScale === 1);
-    if (counts[index]!.some(([low, high]) => capital.some(({ value }) => value / USUAL_PAR >= low && value / USUAL_PAR <= high))) inThousands(index, 'its profit over its earnings per share is fewer shares than any listed company has, and the paid-up capital agrees (U6)');
+  const inTable = (index: number) => values.filter((value) => value.cell?.table === index);
+  // What the tables print, before any unit: a unit is then tried by multiplying.
+  const capitals = tables.map((_, index) => inTable(index).filter(({ key, value }) => key === 'share_capital' && value > 0).map(({ value }) => value / asRead[index]!));
+  const counts = tables.map((_, index) => impliedShares(inTable(index), asRead[index]!));
+  const onlyUnit = (fits: (unit: Unit) => boolean): Unit | null => {
+    const found = UNITS.filter(fits);
+    return found.length === 1 ? found[0]! : null;
+  };
+
+  if (listedShares) for (const index of tables.keys()) {
+    const exact = onlyUnit((unit) => capitals[index]!.some((capital) => Math.abs((capital * unit) / USUAL_PAR - listedShares) <= unit / 2 / USUAL_PAR)
+      || counts[index]!.some(({ eps, range: [low, high] }) => eps >= TELLING_EPS && low * unit <= listedShares && listedShares <= high * unit));
+    if (exact) settle(index, exact, 'the listed share count gives its paid-up capital or earnings per share only so (U8)');
+    else if (counts[index]!.length > 0 && counts[index]!.every(({ range }) => range[0] * asRead[index]! > MOST_SHRUNK * listedShares)) {
+      const possible = onlyUnit((unit) => counts[index]!.every(({ range }) => range[0] * unit <= MOST_SHRUNK * listedShares && range[1] * unit >= FEWEST_SHARES));
+      if (possible) settle(index, possible, 'profit over earnings per share is far more shares than are listed (U9)');
+    }
   }
+
+  const tooFew = (index: number) => tables[index]!.unitScale === 1 && counts[index]!.length > 0 && counts[index]!.every(({ range }) => range[1] < FEWEST_SHARES);
+  const agrees = (capital: number, unit: number, ranges: Range[]) => ranges.some(([low, high]) => (capital * unit) / USUAL_PAR >= low && (capital * unit) / USUAL_PAR <= high);
+  for (const [index, table] of tables.entries()) {
+    if (settled.has(index) || !tooFew(index)) continue;
+    if (tables.some((other, at) => other.basis === table.basis && asRead[at] === 1 && capitals[at]!.some((capital) => agrees(capital, 1, counts[index]!.map(({ range }) => range))))) {
+      settle(index, 1_000, 'its profit over its earnings per share is fewer shares than any listed company has, and the paid-up capital agrees (U6)');
+    }
+  }
+
+  for (const [index, table] of tables.entries()) {
+    if (settled.has(index) || capitals[index]!.length === 0) continue;
+    const ranges = tables.flatMap((other, at) => (other.basis === table.basis ? counts[at]!.filter(({ eps }) => eps >= TELLING_EPS).map(({ range: [low, high] }): Range => [low * other.unitScale, high * other.unitScale]) : []));
+    const unit = onlyUnit((one) => capitals[index]!.some((capital) => agrees(capital, one, ranges)));
+    if (unit) settle(index, unit, "its paid-up capital gives the income statement's share count only so (U10)");
+  }
+
   // A unit settled for one statement can settle the next: income statement, cash flow, balance sheet.
   for (let pass = 0; pass < 2; pass++) {
-    for (const { tables: pair, printed } of shared) {
-      if (Math.abs(printed[0]) < TELLING_DIGITS || Math.abs(printed[0]) !== Math.abs(printed[1])) continue;
-      const [plain, scaled] = tables[pair[0]]!.unitScale === 1 ? pair : [pair[1], pair[0]];
-      if (tables[plain]!.unitScale === 1 && tables[scaled]!.unitScale === 1_000) inThousands(plain, `it prints a figure of the ${tables[scaled]!.statementType.replace('_', ' ')} digit for digit (U7)`);
-    }
-  }
-}
-
-/**
- * Rule U8: the paid-up capital, read as printed and at Rs 10 a share, is the listed share count to
- * the last share, so the balance sheet is in rupees whatever its heading says. The statements that
- * print one of its figures digit for digit follow it.
- */
-function overruleThousands(tables: StatementTable[], values: ReportedValue[], shared: SharedFigure[], listedShares: number): void {
-  const settled = new Set<number>();
-  for (const { key, value, cell } of values) {
-    if (key === 'share_capital' && cell && tables[cell.table]!.unitScale === 1_000 && Math.round(value / 1_000 / USUAL_PAR) === listedShares) settled.add(cell.table);
-  }
-  // Balance sheet to cash flow by the closing cash, cash flow to income statement by the profit.
-  for (let pass = 0; pass < 2 && settled.size > 0; pass++) {
     for (const { tables: [one, other], printed } of shared) {
       if (Math.abs(printed[0]) < TELLING_DIGITS || Math.abs(printed[0]) !== Math.abs(printed[1])) continue;
-      if (settled.has(one) && tables[other]!.unitScale === 1_000) settled.add(other);
-      if (settled.has(other) && tables[one]!.unitScale === 1_000) settled.add(one);
+      if (settled.has(one) !== settled.has(other)) {
+        const [known, unknown] = settled.has(one) ? [one, other] : [other, one];
+        settle(unknown, tables[known]!.unitScale as Unit, `it prints a figure of the ${tables[known]!.statementType.replace('_', ' ')} digit for digit (U7)`);
+        continue;
+      }
+      const [plain, scaled] = tables[one]!.unitScale === 1 ? [one, other] : [other, one];
+      if (!settled.has(plain) && tables[plain]!.unitScale === 1 && tables[scaled]!.unitScale === 1_000) settle(plain, 1_000, `it prints a figure of the ${tables[scaled]!.statementType.replace('_', ' ')} digit for digit (U7)`);
     }
-  }
-  for (const index of settled) {
-    tables[index]!.problems.push('the page prints x1000, but the paid-up capital as printed is the listed share count: read as rupees (U8)');
-    tables[index]!.unitScale = 1;
-    tables[index]!.unitOverruled = true;
   }
 }
 
-/** The share counts profit over earnings per share allows, column by column. */
-function impliedShares(values: ReportedValue[]): Array<[low: number, high: number]> {
-  return values.filter((value) => value.key === 'eps_basic' && Math.abs(value.value) >= LEAST_EPS).flatMap((eps): Array<[number, number]> => {
+/** The share counts the printed profit over earnings per share allows, column by column. */
+function impliedShares(values: ReportedValue[], unit: number): Array<{ eps: number; range: Range }> {
+  return values.filter((value) => value.key === 'eps_basic' && Math.abs(value.value) >= LEAST_EPS).flatMap((eps) => {
     const profit = values.find((value) => value.key === 'profit_after_tax' && value.periodEnd === eps.periodEnd && value.months === eps.months);
-    return profit?.value ? [[Math.abs(profit.value) / (Math.abs(eps.value) + 0.005), Math.abs(profit.value) / (Math.abs(eps.value) - 0.005)]] : [];
+    const size = Math.abs(eps.value);
+    const printed = Math.abs(profit?.value ?? 0) / unit;
+    return printed ? [{ eps: size, range: [printed / (size + 0.005), printed / (size - 0.005)] as Range }] : [];
   });
 }

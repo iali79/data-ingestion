@@ -78,22 +78,22 @@ describe('a statement whose unit nothing gives (U5)', () => {
   });
 });
 
-describe('plain "Rupees" printed over figures in thousands (U6, U7)', () => {
+describe('plain "Rupees" printed over figures in thousands (U6-U10)', () => {
   const cell = (row: number, col: number, text: string): TableCell => ({ row, col, rowSpan: 1, colSpan: 1, text, columnHeader: row === 0, rowHeader: false }) as TableCell;
   const page = (pageNumber: number, title: string, unit: string, lines: string[][]): PageTables => ({
     pageNumber, method: 'docling-pdf', width: 600, height: 800,
     texts: [{ label: 'section_header', text: title, bbox: [50, 50, 500, 70] }, { label: 'text', text: unit, bbox: [400, 80, 500, 90] }],
     tables: [{ bbox: [50, 100, 550, 700], rows: lines.length + 1, cols: 3, cells: [['', '2025', '2024'], ...lines].flatMap((line, r) => line.map((text, c) => cell(r, c, text))) }],
   });
-  const read = (units: [string, string, string], capital: string, eps: string[], listedShares?: number) => buildStatements(
+  const read = (units: [string, string, string], capital: string, eps: string[], { listedShares, loss = ['(7,987)', '(8,447)'], closingCash = ['2,629', '2,410'], start = loss }: { listedShares?: number; loss?: string[]; closingCash?: string[]; start?: string[] } = {}) => buildStatements(
     [{ statementType: 'balance_sheet', basis: 'unknown', pages: [1] }, { statementType: 'income_statement', basis: 'unknown', pages: [2] }, { statementType: 'cash_flow', basis: 'unknown', pages: [3] }],
     [
       page(1, 'STATEMENT OF FINANCIAL POSITION AS AT JUNE 30, 2025', units[0], [['Cash and bank balances', '2,629', '2,410'], ['Issued share capital', capital, capital]]),
-      page(2, 'STATEMENT OF PROFIT OR LOSS FOR THE YEAR ENDED JUNE 30, 2025', units[1], [['Loss before taxation', '(7,987)', '(8,447)'], ['Loss after taxation', '(7,987)', '(8,447)'], ['Loss per share - basic and diluted', ...eps]]),
-      page(3, 'STATEMENT OF CASH FLOWS FOR THE YEAR ENDED JUNE 30, 2025', units[2], [['Loss before taxation', '(7,987)', '(8,447)'], ['Cash and cash equivalents at the end of the year', '2,629', '2,410']]),
+      page(2, 'STATEMENT OF PROFIT OR LOSS FOR THE YEAR ENDED JUNE 30, 2025', units[1], [['Loss before taxation', ...loss], ['Loss after taxation', ...loss], ['Loss per share - basic and diluted', ...eps]]),
+      page(3, 'STATEMENT OF CASH FLOWS FOR THE YEAR ENDED JUNE 30, 2025', units[2], [['Loss before taxation', ...start], ['Cash and cash equivalents at the end of the year', ...closingCash]]),
     ],
     { periodEnded: '2025-06-30', annual: true, listedShares }, null,
-  ).map((table) => [table.statementType, table.unitScale]);
+  ).map((table) => [table.statementType, table.unitAssumed ? 'unknown' : table.unitScale]);
 
   it('is read as thousands when the loss per share leaves fewer shares than any listed company has', () => {
     expect(read(['Rupees', 'Rupees', 'Rupees'], '87,750', ['(0.91)', '(0.96)'])).toEqual([['balance_sheet', 1_000], ['income_statement', 1_000], ['cash_flow', 1_000]]);
@@ -103,11 +103,27 @@ describe('plain "Rupees" printed over figures in thousands (U6, U7)', () => {
     expect(read(['Rupees', 'Rupees', 'Rupees'], '87,750,000', ['(0.91)', '(0.96)'])).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
   });
 
+  const thousands: [string, string, string] = ["Rupees in '000", "Rupees in '000", "Rupees in '000"];
+  const inRupees = { loss: ['(7,987,000)', '(8,447,000)'] };
+
   it('and the reverse: thousands printed over rupees, shown by the listed share count (U8)', () => {
-    const thousands: [string, string, string] = ["Rupees in '000", "Rupees in '000", "Rupees in '000"];
     // 87,750,000 at Rs 10 a share is 8,775,000 shares.
-    expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], 8_775_000)).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
-    expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], 8_775_001)).toEqual([['balance_sheet', 1_000], ['income_statement', 1_000], ['cash_flow', 1_000]]);
+    expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], { ...inRupees, listedShares: 8_775_000 })).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
+    expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], inRupees)).toEqual([['balance_sheet', 1_000], ['income_statement', 1_000], ['cash_flow', 1_000]]);
+  });
+
+  it('or by a share count far above the listed one, when shares were issued since (U9)', () => {
+    expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], { ...inRupees, listedShares: 12_000_000 })).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
+    // A company that issued 400 times its shares since: a count far below the listed one says nothing.
+    expect(read(['Rupees', 'Rupees', 'Rupees'], '87,750,000', ['(0.91)', '(0.96)'], { ...inRupees, listedShares: 3_510_000_000 })).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
+  });
+
+  it('gives its unit to a statement that prints none', () => {
+    expect(read(['Rupees', "Rupees in '000", ''], '87,750,000', ['(0.91)', '(0.96)'], { ...inRupees, listedShares: 8_775_000, closingCash: ['1,111,000', '1,222,000'], start: ['(5,000,000)', '(6,000,000)'] })).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
+  });
+
+  it('settles a balance sheet alone, whose capital gives the share count of the income statement in thousands (U10)', () => {
+    expect(read(['Rupees', "Rupees in '000", "Rupees in '000"], '87,750', ['(0.91)', '(0.96)'], { closingCash: ['1,111', '1,222'] })).toEqual([['balance_sheet', 1_000], ['income_statement', 1_000], ['cash_flow', 1_000]]);
   });
 
   it('follows the statement that prints the same figures in thousands', () => {
