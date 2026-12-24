@@ -207,3 +207,18 @@ describe('a comparative dated after the statement (C17)', () => {
     expect(kept('2025-12-31')).toEqual(['2026-03-31', '2026-06-30']);
   });
 });
+
+describe('a balance sheet whose column headings print no year (C24)', () => {
+  const dated = (first: string, second: string, filing = { periodEnded: '2026-09-30' }) =>
+    describeColumns([first, second], 'STATEMENT OF FINANCIAL POSITION AS AT SEPTEMBER 30, 2026', 'balance', { yearEndMonthDay: null, ...filing }).map((column) => (column.kept ? column.periodEnd : null));
+
+  it('takes the title\'s year, and the last such day before it for the comparative', () => {
+    expect(dated('Un-audited September 30,', 'Audited December 31,')).toEqual(['2026-09-30', '2025-12-31']);
+    expect(dated('Un-audited September 30,', 'Audited June 30,')).toEqual(['2026-09-30', '2026-06-30']);
+  });
+
+  it('stays undated when the first column is not the title\'s day, or the filing is another period\'s', () => {
+    expect(dated('December 31,', 'September 30,')).toEqual([null, null]);
+    expect(dated('September 30,', 'December 31,', { periodEnded: '2026-06-30' })).toEqual([null, null]);
+  });
+});

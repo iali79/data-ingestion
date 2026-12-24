@@ -880,7 +880,8 @@ export function describeColumns(
   filing: FilingPeriod,
 ): StatementColumn[] {
   title = expandShortDates(title);
-  headers = undatedPair(headers.map(expandShortDates), title, kind, filing) ?? headers.map(expandShortDates);
+  headers = headers.map(expandShortDates);
+  headers = undatedPair(headers, title, kind, filing) ?? yearlessPair(headers, title, kind, filing) ?? headers;
   const titleDate = monthDay(title);
   const titlePhrase = PERIOD_PHRASE.exec(title);
   const titleMonths = titlePhrase && /year\s+ended/iu.test(titlePhrase[0]) && !/quarter|months|half/iu.test(title) ? 12 : null;
@@ -958,6 +959,20 @@ function undatedPair(headers: string[], title: string, kind: Statement, filing: 
   const [year] = years;
   if (years.size !== 1 || !monthDay(title) || year !== filing.periodEnded?.slice(0, 4)) return null;
   return headers.map((header, index) => `${header} ${Number(year) - index}`.trim());
+}
+
+/**
+ * C24: a balance sheet's two columns headed "September 30," and "December 31," with the years left off
+ * the page. The first carries the day the title prints in full; a balance sheet compares with the
+ * year-end before it, so the second is the latest such day before that date.
+ */
+function yearlessPair(headers: string[], title: string, kind: Statement, filing: FilingPeriod): string[] | null {
+  if (kind !== 'balance' || headers.length !== 2 || headers.some((header) => YEAR.test(header))) return null;
+  const years = new Set(title.match(YEARS));
+  const [year] = years;
+  const [own, other] = headers.map(monthDay);
+  if (years.size !== 1 || !own || !other || own === other || own !== monthDay(title) || `${year}${own}` !== filing.periodEnded) return null;
+  return [`${headers[0]} ${year}`, `${headers[1]} ${other < own ? year : Number(year) - 1}`];
 }
 
 /**
