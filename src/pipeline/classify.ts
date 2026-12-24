@@ -484,8 +484,15 @@ function basisLine(lines: string[][], ocr: boolean, hasTitle: boolean, titleFrom
   // A title wrapped over two lines starts at the first; a basis line above a title is not that title's first half.
   const prefixOnly = (segment: string) => TITLE_PREFIX.exec(`${segment} `)?.[0].length === segment.length + 1;
   const titleAt = titleFromImage ? segments.length : segments.findIndex((segment, index) => titlesIn([segment, ...(prefixOnly(segment) ? [] : [`${segment} ${segments[index + 1] ?? ''}`])], ocr).length > 0 || otherTitle([segment]) !== null);
+  // "Unconsolidated Financial Statements | Consolidated Financial Statements": a report's navigation bar
+  // or a column header, on one line or wrapped, names both bases, so neither is this page's.
+  const bases = (line: string[]) => new Set(line.flatMap((segment) => (TITLE_PREFIX.exec(`${segment} `)?.[0].match(BASIS_WORD) ?? []).slice(0, 1)).map((word) => basisFrom(word)));
   let at = 0;
   for (const line of lines) {
+    if (bases(line).size > 1) {
+      at += line.length;
+      continue;
+    }
     for (const segment of line) {
       const text = `${(ocr ? segment.replace(OCR_MARKS, '') : segment).trim()} `;
       const prefix = TITLE_PREFIX.exec(text)?.[0] ?? '';

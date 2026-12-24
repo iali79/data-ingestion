@@ -494,6 +494,11 @@ describe('what the heading says is read above the first table row (review fixes 
     expect(statement).toMatchObject({ basis: 'unknown', signals: [] });
   });
 
+  it('takes no basis from a navigation bar that names both', () => {
+    const text = ['Performance        Unconsolidated      Consolidated      Additional', 'Statement of Profit or Loss', 'For the year ended June 30, 2025', rows('  Revenue - net      2,000    1,800'), 'Notes form an integral part of these financial statements.'].join('\n');
+    expect(classifyPages(analyse([page(1, text)])).statements[0]).toMatchObject({ basis: 'unknown', signals: [] });
+  });
+
   it('still reads a basis word on a heading line of its own above the title', () => {
     const text = ['EXAMPLE TEXTILE MILLS LIMITED', 'GROUP', 'Statement of Profit or Loss', 'For the year ended June 30, 2025', rows('  Revenue - net      2,000    1,800'), 'Notes form an integral part of these financial statements.'].join('\n');
     expect(classifyPages(analyse([page(1, text)])).statements[0]).toMatchObject({ basis: 'consolidated', signals: [{ source: 'line', basis: 'consolidated' }] });
@@ -624,5 +629,34 @@ describe('an item printed at two stages of the calculation (R5a)', () => {
     expect(taken(['Net sales', 'Net revenue'])).toEqual(['r0:revenue', 'r1:revenue']);
     expect(taken(['Profit before taxation', 'Profit before taxation'])).toEqual(['r0:profit_before_tax', 'r1:profit_before_tax']);
     expect(taken(['Net sales', 'Sales'])).toEqual(['r0:revenue', 'r1:revenue']);
+  });
+});
+
+describe('a caption the table reader lost (R11)', () => {
+  const delivered = (kind: Statement, rows: StatementRow[]) => {
+    const item = table(kind === 'balance' ? 'balance_sheet' : 'income_statement', 'unknown', rows, []);
+    return [...new Set(valuesFromMatches(kind, item, matchRows(kind, item.rows).matches, confirmTotals(item), []).map((value) => value.key))].sort();
+  };
+
+  it('delivers no row of a sum in which a figure lost its caption', () => {
+    const rows = (caption: string) => [
+      row('a1', 'Trade debts', ['300', '200'], ['ASSETS', 'CURRENT ASSETS']),
+      row('a2', caption, ['80', '70']),
+      row('a3', 'Other receivables', ['500', '400']),
+      row('a4', 'Total current assets', ['880', '670']),
+    ];
+    expect(delivered('balance', rows('Loans and advances'))).toEqual(['loans_and_advances', 'net_receivables', 'other_receivables', 'total_current_assets']);
+    expect(delivered('balance', rows(''))).toEqual(['total_current_assets']);
+  });
+
+  it('trusts a running result printed without a caption', () => {
+    const rows = [
+      row('i1', 'Gross profit', ['900', '800']),
+      row('i2', 'Administrative expenses', ['300', '250']),
+      row('i3', '', ['600', '550']),
+      row('i4', 'Other income', ['50', '40']),
+      row('i5', 'Profit before taxation', ['650', '590']),
+    ];
+    expect(delivered('income', rows)).toEqual(['admin_expenses', 'gross_profit', 'other_income', 'profit_before_tax']);
   });
 });

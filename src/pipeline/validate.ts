@@ -91,6 +91,38 @@ export function confirmTotals(table: StatementTable): Confirmed {
 }
 
 /**
+ * Rule R11: rows whose captions a sum cannot vouch for. A table reader that loses one caption moves
+ * the captions below it up a row, and the column still adds up whichever caption stands beside which
+ * figure. The sign is a figure with no caption among the rows of a sum that is not a subtotal itself
+ * (see `carriedDown`).
+ */
+export function slippedCaptions(table: StatementTable): Set<string> {
+  const runs = table.columns.flatMap(({ index }) => totalRuns(table, index));
+  const totals = new Set(runs.map((run) => run.total));
+  const slipped = runs.filter((run) => run.parts.some((part) => !table.rows[part]!.label.trim() && !totals.has(part) && !carriedDown(table, part)));
+  return new Set(slipped.flatMap((run) => run.parts).filter((part) => !totals.has(part)).map((part) => table.rows[part]!.id));
+}
+
+/**
+ * An uncaptioned figure the rows above it explain: the total of a one-line section, or a running
+ * result ("Gross profit" less the total of the expenses), which no run of additions closes.
+ */
+function carriedDown(table: StatementTable, index: number): boolean {
+  const above = table.rows.slice(0, index).filter((row) => row.values.some((value) => value !== null));
+  const last = above.at(-1);
+  if (!last) return false;
+  return table.columns.every(({ index: column }) => {
+    const value = table.rows[index]!.values[column];
+    const step = last.values[column];
+    if (value === null || value === undefined || step === null || step === undefined) return true;
+    return value === step || above.some((row) => {
+      const from = row.values[column];
+      return row !== last && from !== null && from !== undefined && Math.min(Math.abs(from - step - value), Math.abs(from + step - value)) <= 1;
+    });
+  });
+}
+
+/**
  * Matched rows to reported values: one per item and kept column, scaled to rupees, expenses as
  * positive amounts (U1-U3), with the checks that confirmed the printed figure. Rows that break the
  * one-row-one-item and one-item-one-figure rules (R2, R5) are dropped here.
@@ -99,6 +131,7 @@ export function valuesFromMatches(kind: Statement, table: StatementTable, matche
   const byItem = new Map<string, Match[]>();
   for (const match of matches) for (const item of match.items) byItem.set(item, [...(byItem.get(item) ?? []), match]);
   const values: ReportedValue[] = [];
+  const slipped = slippedCaptions(table);
   for (const [item, found] of byItem) {
     const rows = [...new Map(found.map((match) => [match.row.id, match.row])).values()];
     if (rows.length > 1 && new Set(rows.map((row) => row.values.join('|'))).size > 1) {
@@ -106,6 +139,10 @@ export function valuesFromMatches(kind: Statement, table: StatementTable, matche
       continue;
     }
     const row = rows[0]!;
+    if (slipped.has(row.id)) {
+      drops.push({ item, reason: 'R11: a figure beside it has no caption, so which caption belongs to which figure is not known' });
+      continue;
+    }
     if (row.cells.some((cell) => (cell.match(FIGURE) ?? []).length > 1)) {
       drops.push({ item, reason: 'R9: a cell of the row holds two figures, so which column each belongs to is not known' });
       continue;
