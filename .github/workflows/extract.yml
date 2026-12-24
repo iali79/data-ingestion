@@ -87,7 +87,8 @@ jobs:
           INGEST_API_URL: ${{ secrets.INGEST_API_URL }}
           INGEST_OIDC_AUDIENCE: ${{ secrets.INGEST_OIDC_AUDIENCE }}
           # market_document: OGRA fuel prices, PCGA cotton arrivals, SBP credit, PSX off-market (src/market).
-          TASK_KINDS: ${{ inputs.kinds || 'financial_statement,corporate_action_notice,market_document' }}
+          # The repository variable EXTRACT_KINDS holds a kind back from the scheduled runs; its tasks stay queued.
+          TASK_KINDS: ${{ inputs.kinds || vars.EXTRACT_KINDS || 'financial_statement,corporate_action_notice,market_document' }}
           RUN_BUDGET_MINUTES: '330'
           # Document corpus: read saved text with this job's read-only token, save fresh text for
           # the publish job. `ignore` forces every document to be downloaded and extracted again.
