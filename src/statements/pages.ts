@@ -47,7 +47,10 @@ export const TITLES: Array<[StatementType, RegExp]> = [
 ];
 
 /** Words that may precede a title: "Unconsolidated Condensed Interim Statement of ...". */
-export const TITLE_PREFIX = /^(?:(?:un-?consolidated|consolidated|separate|standalone|condensed|interim)\s+)*/iu;
+export const TITLE_PREFIX = /^(?:(?:un-?consolidated|consolidated|separate|stand-?alone|company\s+only|group|condensed|interim)\s+)*/iu;
+
+/** Every word a statement's heading uses for its basis; "group" is the consolidated one, "company only" the unconsolidated one. */
+export const BASIS_WORD = /\b(un-?consolidated|separate|stand-?alone|company\s+only|consolidated|group)\b/iu;
 
 /**
  * Pages that reuse statement wording against a different table: multi-year summaries and
@@ -55,7 +58,7 @@ export const TITLE_PREFIX = /^(?:(?:un-?consolidated|consolidated|separate|stand
  * a sub-heading ("Horizontal Analysis / Statement of Financial Position").
  */
 export const SUMMARY_PAGE =
-  /\bfinancial\s+(?:highlights|summary)\b|\byears?\s+at\s+a\s+glance\b|\b(?:six|6|ten|10)[\s-]years?'?\b|\bhorizontal\s+analysis\b|\bvertical\s+analysis\b|\bkey\s+(?:financial\s+)?(?:data|indicators)\b|\bdupont\b|\bvalue\s+added\b/iu;
+  /\bfinancial\s+(?:highlights|summary)\b|\byears?\s+at\s+a\s+glance\b|\b(?:six|6|ten|10)[\s-]years?'?\b|\bhorizontal\s+analysis\b|\bvertical\s+analysis\b|\bkey\s+(?:financial\s+)?(?:data|indicators)\b|\bdupont\b|\bvalue\s+added\b|\bgraphical\s+(?:presentation|representation)\b/iu;
 
 /** Titles that are not read but still mark a column edge when printed beside one that is. */
 // "statement of changes" alone: the title wraps before "in equity", and still marks a column edge.
@@ -118,7 +121,7 @@ function titlesOn(segments: string[]): Array<{ type: StatementType; basis: Conso
     if (!type || titles.some((title) => title.type === type)) continue;
     // "Statement of Comprehensive Income" alone restates profit for the year; skip it.
     if (type === 'income_statement' && /^statement\s+of\s+income/iu.test(rest) === false && /comprehensive/iu.test(rest) && !/profit/iu.test(rest)) continue;
-    const word = /\b(un-?consolidated|separate|standalone|consolidated)\b/iu.exec(prefix)?.[1];
+    const word = BASIS_WORD.exec(prefix)?.[1];
     titles.push({ type, basis: word ? basisFrom(word) : null });
   }
   return titles;
@@ -187,11 +190,29 @@ export function compactPageText(text: string): string {
     .join('\n');
 }
 
+/** A dotted date ("30.06.2025") ends in digits and decimals like a figure does; it is a period heading, not a table row. */
+const DOTTED_DATE = /\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\s*$/u;
+export function isTableRow(line: string): boolean {
+  return FIGURE_LINE.test(line.trimEnd()) && !DOTTED_DATE.test(line);
+}
+
+/**
+ * The page's title block: its non-blank lines above the first table row. What a heading says about
+ * the page (entity, title, basis, a sub-entity's name) is read here and nowhere lower: a row's
+ * caption ("Loan to an Associated Company", a column header "Group") is part of the table, not of
+ * the heading, even when it falls inside the first HEADING_LINES lines.
+ */
+export function titleBlock(text: string): string {
+  const lines = text.split('\n').filter((line) => line.trim().length > 0).slice(0, HEADING_LINES);
+  const firstRow = lines.findIndex(isTableRow);
+  return (firstRow < 0 ? lines : lines.slice(0, firstRow)).join('\n');
+}
+
 export function figureLines(text: string): number {
   return text.split('\n').filter((line) => FIGURE_LINE.test(line.trimEnd())).length;
 }
 
 export function basisFrom(word: string | undefined): ConsolidationBasis {
   if (!word) return 'unknown';
-  return /^(un-?consolidated|separate|standalone)$/iu.test(word) ? 'unconsolidated' : 'consolidated';
+  return /^(un-?consolidated|separate|stand-?alone|company only)$/iu.test(word.replace(/\s+/gu, ' ')) ? 'unconsolidated' : 'consolidated';
 }

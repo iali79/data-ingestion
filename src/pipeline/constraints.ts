@@ -2,9 +2,9 @@ import type { Statement } from '../financials/definitions.js';
 import type { Figures, PeriodFigures, ReportedValue } from '../financials/derive.js';
 import { EXPENSES, PER_SHARE } from '../financials/conventions.js';
 import { holds, residual, type CellRef, type Constraint, type Term } from './constraint-types.js';
-import { LABEL_RULES, matchRows, normalizeLabel, placeRows, type Match, type Under } from './labels.js';
+import { isAuthorisedCapital, LABEL_RULES, matchRows, normalizeLabel, placeRows, type Match, type Under } from './labels.js';
 import type { StatementRow, StatementTable } from './normalize.js';
-import { MAX_RUN, TOTAL_LABEL } from './validate.js';
+import { TOTAL_LABEL, totalRuns } from './validate.js';
 
 /**
  * Stage 6b: every relation a filing's printed figures must satisfy, as cell-level constraints
@@ -20,7 +20,7 @@ import { MAX_RUN, TOTAL_LABEL } from './validate.js';
  *    of the table, so a total with one misread component fails in that column while the
  *    comparative holds. A total under a balance-sheet heading whose rows no column adds up is
  *    emitted from the heading alone, as advisory.
- * 2. Identities per period (I1-I5, B1-B5, F4-F5) over the cells the delivered items were read
+ * 2. Identities per period (I1-I6, B1-B5, F4-F5) over the cells the delivered items were read
  *    from. An identity is a proof only when the table prints nothing else among its rows (assets
  *    held for sale below current assets, a discontinued operation below profit before tax, cash
  *    acquired on an amalgamation among the cash lines); otherwise it is advisory.
@@ -35,8 +35,6 @@ const KIND: Record<StatementTable['statementType'], Statement> = { income_statem
 const NOT_AMOUNT = /\bper share\b|\beps\b|number of (?:ordinary )?shares|weighted average|\(rupees\)$/u;
 /** The "- Basic" / "- Diluted" lines under an "Earnings per share" heading. */
 const EPS_LINE = /^(?:- )?(?:basic|diluted)\b/u;
-/** Authorised capital is printed under the equity heading but is not part of equity (R3). */
-const AUTHORISED = /\bauthori[sz]ed\b/u;
 const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?`;
 /** The PSX post-2023 subtotal above levies: "Profit before levies and income tax", "Profit before minimum tax differential, final tax and income tax". */
 const PRE_LEVY = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period))?(?: -)? before\b.*\b(?:lev(?:y|ies)|minimum|final)\b`, 'u');
@@ -50,6 +48,7 @@ export function buildConstraints(tables: StatementTable[], values: ReportedValue
   const constraints = [
     ...tables.flatMap((table, index) => tableSums(context, table, index)),
     ...identities(context),
+    ...netAssetsLayout(context),
     ...ties(context),
   ];
   // A cell is addressed by its row id, so a row whose id is not unique in its table cannot be
@@ -161,32 +160,6 @@ interface Structure {
 }
 
 /**
- * The runs confirmTotals finds in one column: a live stack of rows, a total row consuming the
- * shortest run of live rows (at least two) that adds up to it, the total then live in their place.
- * So a subtotal and the rows it closes are never both in a larger run.
- */
-function runsInColumn(table: StatementTable, column: number): Array<{ total: number; parts: number[] }> {
-  const runs: Array<{ total: number; parts: number[] }> = [];
-  const live: number[] = [];
-  for (const [index, row] of table.rows.entries()) {
-    const value = row.values[column];
-    if (value === null || value === undefined) continue;
-    if (isTotalRow(row)) {
-      let sum = 0;
-      for (let k = 1; k <= Math.min(MAX_RUN, live.length); k++) {
-        sum += table.rows[live[live.length - k]!]!.values[column]!;
-        if (k >= 2 && Math.abs(sum - value) <= 0.5 * k + 0.5) {
-          runs.push({ total: index, parts: live.splice(live.length - k, k) });
-          break;
-        }
-      }
-    }
-    live.push(index);
-  }
-  return runs;
-}
-
-/**
  * Whether a structure can be read in `column`: the total and every part are printed there, and
  * every other row inside the run prints nothing there, unless it has a figure in a column that
  * found the run (where a subtotal inside the run consumed it). A row printed only in this column,
@@ -274,7 +247,7 @@ function headingStructures(context: Context, table: StatementTable, index: numbe
       const row = table.rows[above]!;
       if (placed.get(row.id)?.under !== under) break;
       if (row.values.every((value) => value === null)) continue;
-      if ([row.label, ...row.headings].some((text) => AUTHORISED.test(normalizeLabel(text)))) continue;
+      if (isAuthorisedCapital(row)) continue;
       if (isTotalRow(row) || !isAmountRow(row)) nested = true;
       parts.unshift(above);
     }
@@ -286,7 +259,7 @@ function headingStructures(context: Context, table: StatementTable, index: numbe
 function tableSums(context: Context, table: StatementTable, index: number): Constraint[] {
   const proposals = new Map<number, Map<string, Structure>>();
   for (const column of valueColumns(table)) {
-    for (const run of runsInColumn(table, column)) {
+    for (const run of totalRuns(table, column)) {
       const rows = [run.total, ...run.parts].map((row) => table.rows[row]!);
       if (!rows.every(isAmountRow)) continue;
       const byParts = proposals.get(run.total) ?? new Map<string, Structure>();
@@ -541,6 +514,10 @@ function identities(context: Context): Constraint[] {
         const items = ['revenue', 'cost_of_sales', 'gross_profit'];
         constraints.push(constraint('I1', `I1 ${period}`, 'revenue - cost of sales = gross profit', [t('revenue', 1), t('cost_of_sales', -1), t('gross_profit', -1)], { advisory: loose(items, 'gross_profit') }));
       }
+      // I6: a bank's mark-up earned less mark-up expensed is its net mark-up income, by definition.
+      if (all('interest_income', 'finance_cost', 'net_interest_income')) {
+        constraints.push(constraint('I6', `I6 ${period}`, 'interest income - finance cost = net interest income', [t('interest_income', 1), t('finance_cost', -1), t('net_interest_income', -1)]));
+      }
       if (all('profit_before_tax', 'taxation', 'profit_after_tax')) constraints.push(taxIdentity(context, group, period));
       // I4, levies above profit before tax: profit before levies - levies = profit before tax.
       if (group.has('profit_before_tax')) {
@@ -631,6 +608,58 @@ function identities(context: Context): Constraint[] {
         const terms = [t('cash_at_beginning', 1), t('net_change_in_cash', 1), ...(group.has('fx_adjustments') ? [t('fx_adjustments', 1)] : []), t('cash_at_end', -1)];
         constraints.push(constraint('F5', `F5 ${period}`, 'opening cash + net change (+ exchange differences) = closing cash', terms, { advisory: loose(items, 'cash_at_end') }));
       }
+    }
+  }
+  return constraints;
+}
+
+const NET_ASSETS_LABEL = /^net assets$/u;
+
+/**
+ * B6 and B7, the net-assets layout banks print: assets, liabilities, a "NET ASSETS" line, then the
+ * equity that makes it up, with the three totals uncaptioned. No "total assets" or "total equity"
+ * item is read, so B1 and B5 have nothing to compare; the totals are found as the table's own A1
+ * sums instead: the last sum above "NET ASSETS" is the liabilities, the last sum above the first
+ * liability row is the assets, and the last sum below is the equity.
+ *   B6  assets - liabilities = net assets
+ *   B7  net assets = equity
+ * Advisory unless every figure above each total, and between net assets and the equity total, is
+ * one of the rows that total adds up.
+ */
+function netAssetsLayout(context: Context): Constraint[] {
+  const constraints: Constraint[] = [];
+  for (const [index, table] of context.tables.entries()) {
+    if (table.statementType !== 'balance_sheet') continue;
+    const net = table.rows.findIndex((row) => NET_ASSETS_LABEL.test(normalizeLabel(row.label)));
+    if (net < 0) continue;
+    const isSum = (row: number) => context.sums.has(`${index}:${table.rows[row]!.id}`);
+    const lastSumBefore = (limit: number) => {
+      for (let row = limit - 1; row >= 0; row--) if (isSum(row)) return row;
+      return -1;
+    };
+    const liabilities = lastSumBefore(net);
+    const firstLiability = liabilities < 0 ? -1 : Math.min(...context.sums.get(`${index}:${table.rows[liabilities]!.id}`)!.map((id) => table.rows.findIndex((row) => row.id === id)));
+    const assets = firstLiability < 0 ? -1 : lastSumBefore(firstLiability);
+    let equity = -1;
+    for (let row = table.rows.length - 1; row > net; row--) {
+      if (isSum(row)) {
+        equity = row;
+        break;
+      }
+    }
+    if (assets < 0 || liabilities < 0 || equity < 0) continue;
+    for (const column of table.columns.filter((item) => item.kept)) {
+      const cell = (row: number): CellRef => ({ table: index, row: table.rows[row]!.id, column: column.index });
+      const printed = [assets, liabilities, net, equity].every((row) => isPrinted(table.rows[row]!, column.index) && hasValue(table.rows[row]!, column.index));
+      if (!printed) continue;
+      const slice = (from: number, to: number) => table.rows.slice(from, to);
+      const assetsClosed = accountsFor(context, index, [cell(assets)], slice(0, assets), column.index);
+      const liabilitiesClosed = accountsFor(context, index, [cell(liabilities)], slice(assets + 1, liabilities), column.index);
+      const equityClosed = accountsFor(context, index, [cell(equity)], slice(net + 1, equity), column.index);
+      const term = (row: number, sign: 1 | -1): Term => ({ cell: cell(row), sign, scale: table.unitScale });
+      const id = `t${index} c${column.index}`;
+      constraints.push(constraint('B6', `B6 ${id}`, 'assets - liabilities = net assets', [term(assets, 1), term(liabilities, -1), term(net, -1)], { advisory: !(assetsClosed && liabilitiesClosed) }));
+      constraints.push(constraint('B7', `B7 ${id}`, 'net assets = equity', [term(net, 1), term(equity, -1)], { advisory: !equityClosed }));
     }
   }
   return constraints;

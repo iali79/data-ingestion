@@ -106,7 +106,7 @@ describe('contract shaping', () => {
         ...Array.from({ length: 200 }, () => ({ item: 'revenue', reason: 'negative for 2025-12-31' })),
         { item: 'cash_at_end', reason: 'V6: no check confirms it (2025-12-31/12)' },
       ],
-      corrections: [], unresolved: [], plausibility: [], timings: {},
+      corrections: [], unresolved: [], plausibility: [], flags: [], unproven: [], timings: {},
     };
     const { document, periods, pages, schemaVersion, extractorVersion } = financialsPayload({
       symbol: 'ABC', reportType: 'annual', periodEnded: '2025-12-31', sourceUrl: 'https://financials.psx.com.pk/lib/DownloadPDF.php?id=1',

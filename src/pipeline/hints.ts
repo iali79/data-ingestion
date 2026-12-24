@@ -63,7 +63,10 @@ export function applyPageHints(classification: Classification, hints: FilingHint
     );
     const first = pages.find((page) => page.pageNumber === hint.pages[0]);
     const basis: ConsolidationBasis = hint.basis ?? first?.basis ?? 'unknown';
-    const hinted: SelectedStatement = { statementType: hint.type, basis, pages: [...hint.pages], hinted: true };
+    // A reviewer's named basis is decided by a person; otherwise the statement keeps what the page showed.
+    const replaced = classification.statements.find((statement) => statement.statementType === hint.type && (hint.basis === undefined || statement.basis === hint.basis));
+    const signals = hint.basis ? [{ source: 'hint' as const, basis: hint.basis }] : (replaced?.signals ?? []);
+    const hinted: SelectedStatement = { statementType: hint.type, basis, pages: [...hint.pages], hinted: true, ...(signals.length > 0 ? { signals } : {}) };
     statements.push(hinted);
     for (const page of pages) {
       if (!hint.pages.includes(page.pageNumber)) continue;
@@ -84,5 +87,6 @@ export function applyUnitHint(tables: StatementTable[], hints: FilingHints | nul
     if (table.unitScale === hints.unitScale && table.unitPrinted) continue;
     table.problems.push(`unit x${hints.unitScale} from an admin hint (read ${table.unitPrinted ? `x${table.unitScale} as printed` : 'no printed unit'})`);
     table.unitScale = hints.unitScale;
+    table.unitAssumed = false;
   }
 }

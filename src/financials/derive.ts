@@ -228,7 +228,8 @@ function deriveBalance(reported: Figures): Figures {
 
 function deriveCashFlow(reported: Figures, income: Figures): Figures {
   const f: Figures = { ...reported };
-  if (!f.net_income_continuing_ops && income.profit_after_tax) {
+  // A profit read as the total of continuing and discontinued operations is not continuing alone.
+  if (!f.net_income_continuing_ops && income.profit_after_tax && !/discontinued/iu.test(income.profit_after_tax.text ?? '')) {
     f.net_income_continuing_ops = derived(income.profit_after_tax.value, 'profit_after_tax (income statement; no discontinued operations printed)');
   }
   if (!f.change_in_other_working_capital && f.change_in_working_capital) {

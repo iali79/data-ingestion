@@ -4,7 +4,7 @@ import { compare } from '../src/crosscheck.js';
 import { classifyPages } from '../src/pipeline/classify.js';
 import { needsWholePages } from '../src/pipeline/filing.js';
 import { matchRows, normalizeLabel } from '../src/pipeline/labels.js';
-import { buildStatementTable, describeColumns, expandShortDates, parseFigure, splitSideBySide, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
+import { buildStatementTable, describeColumns, expandShortDates, parseFigure, settleTotalAssets, splitSideBySide, type StatementRow, type StatementTable } from '../src/pipeline/normalize.js';
 import type { PageTables, TableCell } from '../src/pipeline/tables.js';
 import { fromSidecar } from '../src/pipeline/tables.js';
 import { applyChecks, confirmTotals, valuesFromMatches, type Drop } from '../src/pipeline/validate.js';
@@ -638,6 +638,41 @@ describe('validation', () => {
     expect(confirmed.has('s')).toBe(false);
   });
 
+  it('tells the asset side from the claims side by their own headings (R6)', () => {
+    const itemsOf = (rows: StatementRow[]) => matchRows('balance', rows).matches.flatMap((match) => match.items);
+    // An insurer: no "equity and liabilities" heading.
+    expect(itemsOf([row('a', 'Property and equipment', ['1', '1'], ['Assets']), row('b', 'Deferred taxation', ['5', '4'], ['Liabilities', 'Underwriting provisions'])])).toEqual(['net_ppe', 'deferred_taxes']);
+    // Claims printed first: the assets after them are still assets.
+    expect(itemsOf([row('a', 'Share capital', ['9', '9'], ['EQUITY AND LIABILITIES', 'Share capital and reserves']), row('b', 'Stock-in-trade', ['3', '2'], ['ASSETS', 'Current assets']), row('c', 'Deferred taxation', ['5', '4'])])).toEqual(['share_capital', 'total_inventory', 'deferred_tax_asset']);
+    // A bank's equity stands under "Represented by", here after a "Liabilities" the scan misread.
+    expect(itemsOf([row('a', 'Advances', ['9', '9'], ['ASSETS']), row('b', 'Share capital', ['3', '2'], ['REPRESENTED BY:'])])).toContain('share_capital');
+  });
+
+  it('does not read a bank\u2019s nil finance lease line as having no lease liabilities', () => {
+    const bank = (cells: string[]) => matchRows('balance', [row('l', 'Liabilities against assets subject to finance lease', cells, ['LIABILITIES']), row('n', 'NET ASSETS', ['5', '5'])]).matches.flatMap((match) => match.items);
+    expect(bank(['-', '-'])).not.toContain('lease_liabilities_non_current');
+    expect(bank(['120', '-'])).toContain('lease_liabilities_non_current');
+  });
+
+  it('gives "Total assets" to the total under it when the arithmetic says the caption slipped (R8)', () => {
+    const slipped = () => [row('n', '', ['300', '280']), row('c', 'Cash and bank balances', ['40', '50']), row('t', 'Total assets', ['90', '70']), row('u', '', ['390', '350'])];
+    const rows = slipped();
+    settleTotalAssets('balance_sheet', rows);
+    expect(rows.map((item) => item.label)).toEqual(['', 'Cash and bank balances', '', 'Total assets']);
+    // The next uncaptioned row is not the sum in the comparative column: nothing moves.
+    const other = slipped();
+    other[3] = row('u', '', ['390', '999']);
+    settleTotalAssets('balance_sheet', other);
+    expect(other[2]!.label).toBe('Total assets');
+  });
+
+  it('delivers nothing from a row with two figures in one cell (R9)', () => {
+    const rows = [row('s', 'Issued, subscribed and paid up capital', ['1,426,305 41,687,547', '46,410,681'])];
+    const drops: Drop[] = [];
+    expect(valuesFromMatches('balance', table(rows), [{ row: rows[0]!, items: ['share_capital'], rule: '' } as never], new Map(), drops)).toEqual([]);
+    expect(drops[0]!.reason).toMatch(/^R9/u);
+  });
+
   it('drops the values of a failed identity (I1) and keeps expenses positive (U3)', () => {
     const rows = [row('s', 'Revenue', ['1,000']), row('c', 'Cost of sales', ['(600)']), row('g', 'Gross profit', ['500'])];
     const t = table(rows);
@@ -665,6 +700,20 @@ describe('validation', () => {
     expect(run(['(1,000)', '(200)', '(800)'])).toEqual({ profit_before_tax: -1_000_000, taxation: -200_000, profit_after_tax: -800_000 });
   });
 
+  it('reads a credit from the sum between two profit lines whose captions name no item (U3, A1)', () => {
+    const run = (rows: StatementRow[]) => {
+      const t = table(rows);
+      const drops: Drop[] = [];
+      const kept = applyChecks(valuesFromMatches('income', t, matchRows('income', rows).matches, confirmTotals(t), drops), [t], drops);
+      return Object.fromEntries(kept.map((value) => [value.key, value.value]));
+    };
+    // -5,986 + 900 = -5,086: the levy raised the profit.
+    expect(run([row('b', 'Profit before levies', ['(5,986)']), row('l', 'Levies', ['900']), row('m', 'Profit after levies and taxation', ['(5,086)'])]).levies).toBe(-900_000);
+    expect(run([row('b', 'Profit before levies', ['5,986']), row('l', 'Levies', ['(900)']), row('m', 'Profit after levies and taxation', ['5,086'])]).levies).toBe(900_000);
+    // Tax lines adding up to their own total, printed as positive costs: charges.
+    expect(run([row('l', 'Levies', ['900']), row('t', 'Deferred', ['100']), row('m', 'Total tax expense for the year', ['1,000'])]).levies).toBe(900_000);
+  });
+
   it('delivers an OCR figure only when a check confirms it (V6)', () => {
     const rows = [row('s', 'Sales - net', ['3,762,793,904'], [], true), row('c', 'Cost of sales', ['(3,658,075,471)'], [], true), row('f', 'Finance cost', ['(108,547,214)'], [], true)];
     const t = { ...table(rows), method: 'docling-ocr' as const, unitScale: 1 };
@@ -673,6 +722,50 @@ describe('validation', () => {
     const kept = applyChecks(values, [t], drops);
     expect(kept).toEqual([]);
     expect(drops.every((drop) => drop.reason.startsWith('V6'))).toBe(true);
+  });
+
+  it('holds a scanned figure whose sums close only within rounding, and keeps the same figure from a text layer (V7)', () => {
+    const run = (ocr: boolean, gross: string) => {
+      const rows = [row('s', 'Revenue', ['1,000,000'], [], ocr), row('c', 'Cost of sales', ['(600,000)'], [], ocr), row('g', 'Gross profit', [gross], [], ocr)];
+      const t = { ...table(rows), unitScale: 1 };
+      return applyChecks(valuesFromMatches('income', t, matchRows('income', rows).matches, confirmTotals(t), []), [t], []).length;
+    };
+    expect(run(true, '400,001')).toBe(0);
+    expect(run(true, '400,000')).toBe(3);
+    expect(run(false, '400,001')).toBe(3);
+  });
+
+  it('never proves a subtotal by a later one-line section it cancels out of (A1)', () => {
+    // The investing total should be (300): read without its brackets, it cancels its own rows, and
+    // everything above the financing total then "adds up" to that total.
+    const t = table(
+      [
+        row('a', 'Fixed capital expenditure', ['(500)']),
+        row('b', 'Dividend income received', ['200']),
+        row('i', 'Total cash used in investing activities', ['300']),
+        row('d', 'Dividend paid', ['(70)']),
+        row('f', 'Total cash used in financing activities', ['(70)']),
+      ],
+      'cash_flow',
+    );
+    expect([...confirmTotals(t).keys()]).toEqual([]);
+  });
+
+  it('leaves authorised capital out of the equity sum, where it could stand in for a lost digit (A1)', () => {
+    const equity = (profit: string) =>
+      confirmTotals(
+        table(
+          [
+            row('u', '20,000,000 shares of Rs.10 each', ['200,000'], ['SHARE CAPITAL AND RESERVES', 'Authorized capital']),
+            row('i', 'Issued, subscribed and paid up capital', ['119,460']),
+            row('p', 'Unappropriated profit', [profit]),
+            row('t', '', ['372,224']),
+          ],
+          'balance_sheet',
+        ),
+      ).size;
+    expect(equity('252,764')).toBe(3);
+    expect(equity('52,764')).toBe(0);
   });
 
   it('drops a native figure no check confirms too, and keeps the ones a sum confirms (V6)', () => {

@@ -65,7 +65,8 @@ What the ingest webhook receives for each filing. Generated from \`src/financial
   the server calculates it from the day's close), or \`null\` (not printed and not derivable).
 - \`log\` is what each stage did (timings, pages kept, statements read, values dropped and why,
   cells corrected by R7 with the relations that prove them, relations still failing, plausibility
-  warnings S1-S9), for the admin panel's history. It holds labels and reasons, never page text.
+  warnings S1-S9, and \`flags\`, present only when something needs the server's attention such as an
+  impossible task period), for the admin panel's history. It holds labels and reasons, never page text.
 - \`log.diagnosis.statements\` gives a code for each of \`income\`, \`balance\` and \`cash_flow\`.
   A statement is \`delivered\` when any period contains a reported figure for it. Otherwise the
   code names the first stage that no candidate table for the statement passed.

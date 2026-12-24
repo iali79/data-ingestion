@@ -2,12 +2,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Statement } from '../financials/definitions.js';
 import { buildPeriods, droppedItemKeys, type PeriodFigures, type PriceLookup, type ReportedValue } from '../financials/derive.js';
-import { analysePdf, ocrWholePages, readUnreadablePages, type DocumentAnalysis } from './analyse.js';
+import { analysePdf, ocrWholePages, readDrawnStatements, readUnreadablePages, type DocumentAnalysis } from './analyse.js';
 import { classifyPages, type Classification, type SelectedStatement } from './classify.js';
 import { applyPageHints, applyUnitHint, readHints } from './hints.js';
 import { matchRows, normalizeLabel } from './labels.js';
 import { buildStatementTable, type StatementTable } from './normalize.js';
 import { readNotes } from './notes.js';
+import { readFiscalYearEnd, readTaskPeriod } from './period.js';
 import { subsetPages } from './subset.js';
 import { extractTables, type PageTables, type TableExtraction } from './tables.js';
 import { applyChecks, confirmTotals, valuesFromMatches, type Drop } from './validate.js';
@@ -15,6 +16,8 @@ import { buildConstraints, ratioProblems } from './constraints.js';
 import { cellKey, cellValue, residual, type CellRef, type Correction, type Reading } from './constraint-types.js';
 import { applyCorrections, repairCells, type RepairResult } from './repair.js';
 import { rereadCells } from './reread.js';
+import type { ProofTable } from './equity.js';
+import { proveFiling, type ProofResult, type Unproven } from './proof.js';
 
 /**
  * One filing through every stage:
@@ -37,6 +40,10 @@ export interface FilingResult {
   unresolved: RepairResult['unresolved'];
   /** Plausibility problems (S1-S9) of the delivered periods, for review. */
   plausibility: string[];
+  /** Things the server should correct or know, e.g. an impossible task period (rule C14). Empty when none. */
+  flags: string[];
+  /** Statements read but not published, each with the reason its basis or arithmetic is not proven (BA1-BA5). */
+  unproven: Unproven[];
   timings: Record<string, number>;
 }
 
@@ -59,9 +66,10 @@ const KIND = { income_statement: 'income', balance_sheet: 'balance', cash_flow: 
 
 export async function extractFilingFinancials(
   pdf: string,
-  filing: { periodEnded: string; hints?: unknown },
+  filing: { periodEnded: string; hints?: unknown; reportType?: string; fiscalYearEnd?: unknown },
   price: PriceLookup,
   workDir: string,
+  today: Date = new Date(),
 ): Promise<FilingResult> {
   await mkdir(workDir, { recursive: true });
   const timings: Record<string, number> = {};
@@ -74,6 +82,13 @@ export async function extractFilingFinancials(
     }
   };
 
+  // An impossible task period is set aside, not repaired (rule C14); the year-end hint is optional (C13).
+  const taskPeriod = readTaskPeriod(filing.periodEnded, today);
+  const columnsFiling = {
+    periodEnded: taskPeriod.periodEnded,
+    annual: taskPeriod.periodEnded === null ? filing.reportType === 'annual' : undefined,
+    fiscalYearEnd: readFiscalYearEnd(filing.fiscalYearEnd),
+  };
   const analysis = await time('analyse', () => analysePdf(pdf));
   // A reviewer's hints for this filing, if well-formed for this document (rule H0).
   const hints = readHints(filing.hints, analysis.pageCount);
@@ -81,6 +96,11 @@ export async function extractFilingFinancials(
   // A statement not found: look again at pages whose text layer cannot show one (drawn as outlines,
   // or a garbled layer), reading them as scans. Only then, so a complete filing costs no OCR here.
   if (missingStatement(classification) && (await time('unreadable-pages', () => readUnreadablePages(pdf, analysis)))) {
+    classification = applyPageHints(classifyPages(analysis), hints);
+  }
+  // Still missing: pages whose title is drawn as outlines over a readable table (P8), or whose table is
+  // drawn under a real title (P9).
+  if (missingStatement(classification) && (await time('drawn-statements', () => readDrawnStatements(pdf, analysis, classification)))) {
     classification = applyPageHints(classifyPages(analysis), hints);
   }
   // A scanned filing whose title strips did not show every statement, or whose cited notes sit
@@ -93,17 +113,50 @@ export async function extractFilingFinancials(
   await writeJson(workDir, 'classification.json', classification);
 
   const subset = await time('subset', () => subsetPages(pdf, analysis, classification.selectedPages, workDir));
-  const tables: TableExtraction = await time('tables', () => extractTables(subset, workDir));
-  await writeJson(workDir, 'tables.json', tables);
+  const statementPages = (chosen: Classification) => new Set(chosen.statements.flatMap((statement) => statement.pages));
+  let tables: TableExtraction = await time('tables', () => extractTables(subset, workDir, new Set([...statementPages(classification), ...(classification.proofs ?? []).flatMap((proof) => proof.pages)])));
 
-  const drops: Drop[] = [];
-  const statementTables = buildStatements(classification.statements, tables.pages, filing, analysis);
-  applyUnitHint(statementTables, hints);
-  const verified = await time('verify', () =>
-    verifyStatements(statementTables, drops, (suspect, cells) => rereadCells(pdf, analysis, suspect, cells, path.join(workDir, 'reread'))),
-  );
-  statementTables.splice(0, statementTables.length, ...verified.tables);
-  const { values, summaries, corrections, unresolved } = verified;
+  // One reading of the filing's statements, from the pages as read: build, apply the admin unit hint,
+  // verify and repair, validate. Run again with another candidate page when a statement delivers nothing.
+  const read = async (chosen: Classification, pages: PageTables[]) => {
+    const drops: Drop[] = [];
+    const statementTables = buildStatements(chosen.statements, pages, columnsFiling, analysis);
+    if (taskPeriod.flag) for (const table of statementTables) table.problems.push(taskPeriod.flag);
+    applyUnitHint(statementTables, hints);
+    const verified = await verifyStatements(statementTables, drops, (suspect, cells) => rereadCells(pdf, analysis, suspect, cells, path.join(workDir, 'reread')));
+    // The gate runs here, before the fallback below looks at what was delivered: a statement it
+    // withholds delivered nothing, and its alternate page deserves a reading.
+    const proved = proveStatements(chosen, pages, columnsFiling, analysis, verified, hints?.unitScale);
+    return { drops, verified, proved };
+  };
+  let current = await time('verify', () => read(classification, tables.pages));
+
+  // P10: a statement that delivered nothing is read again from the next page that passed the same checks
+  // (at most MAX_ALTERNATES per statement), and the new reading is kept only if its arithmetic closes and
+  // nothing delivered before is lost.
+  for (const statement of classification.statements.filter((item) => !item.hinted && deliveredFigures(current.proved.values, item) === 0)) {
+    for (const [index, alternate] of (classification.alternates ?? []).filter((item) => item.statementType === statement.statementType && item.basis === statement.basis).entries()) {
+      const altDir = path.join(workDir, `alternate-${statement.statementType}-${statement.basis}-${index + 1}`);
+      await mkdir(altDir, { recursive: true });
+      const extra = await time(`alternate-${statement.statementType}`, async () => extractTables(await subsetPages(pdf, analysis, alternate.pages, altDir), altDir, new Set(alternate.pages)));
+      const pages = [...tables.pages.filter((page) => !alternate.pages.includes(page.pageNumber)), ...extra.pages].sort((a, b) => a.pageNumber - b.pageNumber);
+      const swapped = swapStatement(classification, statement, alternate);
+      const trial = await read(swapped, pages);
+      if (!improves(current.proved.values, trial.proved.values, statement)) continue;
+      current = trial;
+      classification = swapped;
+      tables = { ...tables, pages };
+      break;
+    }
+  }
+  await writeJson(workDir, 'tables.json', tables);
+  await writeJson(workDir, 'classification.json', classification);
+
+  const { drops, verified, proved } = current;
+  const statementTables = verified.tables;
+  const { summaries, corrections, unresolved } = verified;
+  // BA1-BA5: only statements whose basis and arithmetic are proven are published.
+  const values = proved.values;
   // Notes last: they are delivered only when they reconcile with the checked statements.
   values.push(...readNotes(classification.notes, tables.pages, analysis, statementTables, values, drops));
   await writeJson(workDir, 'statements.json', { statements: summaries, tables: statementTables });
@@ -115,7 +168,48 @@ export async function extractFilingFinancials(
   const plausibility = periods.flatMap((period) => ratioProblems(period).map((problem) => `${period.periodEnd}/${period.months} ${period.basis}: ${problem}`));
   const evidencePages = [...new Set(values.map((value) => value.page).filter((page): page is number => page !== null))].sort((a, b) => a - b);
   const evidence = evidencePages.map((pageNumber) => pageEvidence(pageNumber, analysis, statementTables));
-  return { periods, evidence, analysis, classification, statements: summaries, drops, corrections, unresolved, plausibility, timings };
+  return { periods, evidence, analysis, classification, statements: summaries, drops, corrections, unresolved, plausibility, flags: taskPeriod.flag ? [taskPeriod.flag] : [], unproven: proved.unproven, timings };
+}
+
+/**
+ * The publication gate (proof.ts) over a reading of the filing: the comprehensive income and equity
+ * statements are read as proof tables first. Production and the offline replay both call this, so
+ * what the replay publishes is what a run publishes.
+ */
+export function proveStatements(
+  classification: Classification | null,
+  pages: PageTables[],
+  filing: { periodEnded: string | null; annual?: boolean; fiscalYearEnd?: string | null },
+  analysis: DocumentAnalysis | null,
+  verified: Pick<Verified, 'tables' | 'values'>,
+  unitHint?: number,
+): ProofResult {
+  // The year-end the columns were dated with (buildStatements): the first balance sheet's, else the task's.
+  const balance = verified.tables.find((table) => table.statementType === 'balance_sheet');
+  const period = { annual: annualPeriod(filing), yearEnd: (balance ? financialYearEnd(balance, filing) : null) ?? filing.fiscalYearEnd ?? null };
+  return proveFiling(verified.tables, verified.values, classification ? readProofTables(classification, pages, filing, analysis, verified.tables, unitHint) : [], period);
+}
+
+/**
+ * The comprehensive income and equity statements, read with the table builder like any other
+ * statement (their columns are not dated, which only the income statement's need). They publish
+ * nothing; proof.ts uses their arithmetic and the figures they carry from the other statements.
+ */
+export function readProofTables(
+  classification: Classification,
+  pages: PageTables[],
+  filing: { periodEnded: string | null; annual?: boolean; fiscalYearEnd?: string | null },
+  analysis: DocumentAnalysis | null,
+  statements: StatementTable[],
+  unitHint?: number,
+): ProofTable[] {
+  const printed = new Set(statements.filter((table) => table.unitPrinted).map((table) => table.unitScale));
+  return (classification.proofs ?? []).map((proof) => {
+    const table = buildStatementTable({ statementType: 'income_statement', basis: proof.basis, pages: proof.pages, signals: proof.signals }, pages, { periodEnded: filing.periodEnded, annual: filing.annual, yearEndMonthDay: filing.fiscalYearEnd ?? null }, layoutText(analysis));
+    if (unitHint) table.unitScale = unitHint;
+    else if (!table.unitPrinted && printed.size === 1) table.unitScale = [...printed][0]!;
+    return { type: proof.type, basis: proof.basis, signals: proof.signals, table };
+  });
 }
 
 /**
@@ -132,16 +226,23 @@ export async function extractFilingFinancials(
 export function buildStatements(
   statements: SelectedStatement[],
   pages: PageTables[],
-  filing: { periodEnded: string },
+  filing: { periodEnded: string | null; annual?: boolean; fiscalYearEnd?: string | null },
   analysis: DocumentAnalysis | null,
 ): StatementTable[] {
   const ordered = [...statements].sort((a, b) => Number(b.statementType === 'balance_sheet') - Number(a.statementType === 'balance_sheet'));
-  let yearEndMonthDay: string | null = null;
+  // The task's year-end hint (rule C13) stands in only where the balance sheet cannot give one; a
+  // printed year-end that disagrees with it wins, as it always did, and says so.
+  const hinted = filing.fiscalYearEnd ?? null;
+  let yearEndMonthDay: string | null = ordered.some((statement) => statement.statementType === 'balance_sheet') ? null : hinted;
   const out: StatementTable[] = [];
   for (const statement of ordered) {
-    const table = buildStatementTable(statement, pages, { periodEnded: filing.periodEnded, yearEndMonthDay }, layoutText(analysis));
+    const table = buildStatementTable(statement, pages, { periodEnded: filing.periodEnded, annual: filing.annual, yearEndMonthDay, fiscalYearEnd: hinted }, layoutText(analysis));
     if (statement.hinted) table.problems.push(`pages ${statement.pages.join('+')} from an admin hint`);
-    if (statement.statementType === 'balance_sheet' && !yearEndMonthDay) yearEndMonthDay = financialYearEnd(table);
+    if (statement.statementType === 'balance_sheet' && !yearEndMonthDay) {
+      const printed = financialYearEnd(table, filing);
+      if (printed && hinted && printed !== hinted) table.problems.push(`the balance sheet prints a year-end of ${printed.slice(1)}, not the task's ${hinted.slice(1)}; the printed one is used`);
+      yearEndMonthDay = printed ?? hinted;
+    }
     out.push(table);
   }
   inheritUnits(out);
@@ -159,7 +260,7 @@ function layoutText(analysis: DocumentAnalysis | null): (page: number) => string
 /**
  * Stage 6 over a filing's statement tables, from the built tables onward: label rules (R1-R5),
  * table arithmetic (A1), reported values with the printed cell each came from, then every relation
- * of constraints.ts and the delivery rule (I1-I5, B1-B5, F4-F5, X1-X5, E1, V6) on the deduplicated
+ * of constraints.ts and the delivery rule (I1-I6, B1-B5, F4-F5, X1-X5, E1, V6) on the deduplicated
  * values. Pure: it reads only the tables, and records every removal in
  * `drops`. Production (`extractFilingFinancials`) and the offline replay (`replay.ts`, which feeds
  * it the `statements.json` tables a run saved) call this one function, so a figure the replay
@@ -233,6 +334,39 @@ export async function verifyStatements(tables: StatementTable[], drops: Drop[], 
   return { tables, values, summaries, corrections, unresolved };
 }
 
+/** Reported figures of one statement and basis. */
+function deliveredFigures(values: ReportedValue[], statement: Pick<SelectedStatement, 'statementType' | 'basis'>): number {
+  return values.filter((value) => value.statement === KIND[statement.statementType] && value.basis === statement.basis).length;
+}
+
+/**
+ * Rule P10: the alternate page's reading replaces the selected one only when the statement then
+ * delivers figures (each confirmed by the arithmetic, as V6 requires of every figure) and no
+ * statement and basis delivers fewer than before.
+ */
+export function improves(before: ReportedValue[], after: ReportedValue[], statement: Pick<SelectedStatement, 'statementType' | 'basis'>): boolean {
+  if (deliveredFigures(after, statement) === 0) return false;
+  const groups = new Set(before.map((value) => `${value.statement}|${value.basis}`));
+  return [...groups].every((group) => {
+    const [kind, basis] = group.split('|') as [ReportedValue['statement'], string];
+    const count = (values: ReportedValue[]) => values.filter((value) => value.statement === kind && value.basis === basis).length;
+    return count(after) >= count(before);
+  });
+}
+
+/** The classification with `alternate` in place of `statement`; its pages are selected and the choice is recorded in their reasons. */
+function swapStatement(classification: Classification, statement: SelectedStatement, alternate: SelectedStatement): Classification {
+  const pages = classification.pages.map((decision) => {
+    if (alternate.pages.includes(decision.pageNumber)) {
+      return { ...decision, class: alternate.statementType, basis: alternate.basis, selected: true, reasons: [...decision.reasons, `chosen over p.${statement.pages[0]} for the ${alternate.statementType.replace('_', ' ')}: the earlier page delivered no figure (P10)`] };
+    }
+    return statement.pages.includes(decision.pageNumber) ? { ...decision, reasons: [...decision.reasons, 'replaced by an alternate page: this page delivered no figure (P10)'] } : decision;
+  });
+  const statements = classification.statements.map((item) => (item === statement ? alternate : item));
+  const selectedPages = [...new Set([...classification.selectedPages.filter((page) => !statement.pages.includes(page) || alternate.pages.includes(page)), ...alternate.pages])].sort((a, b) => a - b);
+  return { ...classification, pages, statements, selectedPages };
+}
+
 /** The ingest API's limit on a figure's checks (financialsPayloadProblems). */
 const MAX_CHECKS = 20;
 
@@ -275,7 +409,7 @@ function pageEvidence(pageNumber: number, analysis: DocumentAnalysis, tables: St
 
 /**
  * Rule U1: a statement that prints no unit takes the unit the filing's other statements print,
- * when they all print the same one. Otherwise it stays in rupees as printed, and says so.
+ * when they all print the same one. Otherwise nothing settles it, and proof.ts withholds it (U5).
  */
 function inheritUnits(tables: StatementTable[]): void {
   const printed = new Set(tables.filter((table) => table.unitPrinted).map((table) => table.unitScale));
@@ -283,7 +417,10 @@ function inheritUnits(tables: StatementTable[]): void {
     if (printed.size === 1) {
       table.unitScale = [...printed][0]!;
       table.problems.push(`no unit printed; took x${table.unitScale} from the filing's other statements`);
-    } else if (printed.size > 1) table.problems.push('no unit printed and the other statements disagree; read as rupees');
+    } else {
+      table.unitAssumed = true;
+      table.problems.push(printed.size > 1 ? 'no unit printed, and the other statements disagree' : 'no unit printed on any statement');
+    }
   }
 }
 
@@ -304,13 +441,16 @@ function missingStatement(classification: Classification): boolean {
  * The financial year-end month-day from the balance sheet's columns: an interim balance sheet
  * compares with the last year-end (its second column); an annual one's own date is the year-end.
  */
-function financialYearEnd(table: StatementTable): string | null {
+function financialYearEnd(table: StatementTable, filing: { periodEnded: string | null; annual?: boolean }): string | null {
   const [first, second] = table.columns.filter((column) => column.periodEnd);
   const firstDay = first?.periodEnd?.slice(4) ?? null;
   const secondDay = second?.periodEnd?.slice(4) ?? null;
   if (firstDay && secondDay && firstDay !== secondDay) return secondDay;
-  return firstDay;
+  // An interim balance sheet's own date is no year-end (C18): counted from it, every period would be a full year.
+  return annualPeriod(filing) || firstDay !== filing.periodEnded?.slice(4) ? firstDay : null;
 }
+
+const annualPeriod = (filing: { periodEnded: string | null; annual?: boolean }) => filing.annual ?? /^\d{4}$/u.test(filing.periodEnded ?? '');
 
 /** The same figure read twice (a statement repeated in a filing) keeps its first reading. */
 function dedupe(values: ReportedValue[]): ReportedValue[] {

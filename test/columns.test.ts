@@ -185,3 +185,11 @@ describe('column headers printed above the table (C11)', () => {
     expect(titleOnly.columns.map((column) => column.kept)).toEqual([false, false]);
   });
 });
+
+describe('a comparative dated after the statement (C17)', () => {
+  it('is a misprint and is not kept; where no column has the filing\u2019s date, the filing\u2019s date is the one in doubt', () => {
+    const kept = (periodEnded: string) => describeColumns(['March 31, 2026', 'June 30, 2026'], 'STATEMENT OF FINANCIAL POSITION AS AT MARCH 31, 2026', 'balance', { periodEnded }).filter((column) => column.kept).map((column) => column.periodEnd);
+    expect(kept('2026-03-31')).toEqual(['2026-03-31']);
+    expect(kept('2025-12-31')).toEqual(['2026-03-31', '2026-06-30']);
+  });
+});

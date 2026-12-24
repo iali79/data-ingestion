@@ -629,3 +629,47 @@ function median(list: number[]): number {
   return sorted[Math.floor(sorted.length / 2)]!;
 }
 
+const GROUPED = /^[([{]?-?\d{1,3}(?:,\d{2,3})+[)\]}]?$/u;
+const bare = (text: string) => text.replace(/[^\d,]/gu, '');
+
+/**
+ * Rule R10: on a page with a text layer, a row's caption is the one printed on the line that holds
+ * its figures. The table model can set a run of captions one line off (PREMA: the lease liabilities
+ * row carrying the retirement benefit's figures), and where the page's arithmetic is a plain sum no
+ * check sees it. A row whose figures stand together on exactly one line, under a caption that
+ * shares no word with the row's own, takes the printed caption; a wrapped caption shares its last
+ * words and is left alone. Returns the rows changed.
+ */
+export function settleCaptions(rows: StatementRow[], layoutText: (page: number) => string | null): StatementRow[] {
+  const changed: StatementRow[] = [];
+  const cache = new Map<number, Token[][]>();
+  for (const row of rows) {
+    if (!cache.has(row.page)) cache.set(row.page, (layoutText(row.page) ?? '').split(/\r?\n/u).map((line) => joinBrackets(tokens(line))));
+    const lines = cache.get(row.page)!;
+    const figures = row.cells.filter((cell) => GROUPED.test(cell.trim())).map(bare);
+    if (figures.length < 2 || figures.length !== row.cells.filter((cell) => /\d/u.test(cell)).length || row.ocr) continue;
+    const found = lines.flatMap((line, index) => {
+      const at = line.findIndex((_, start) => figures.every((figure, offset) => GROUPED.test(line[start + offset]?.text ?? '') && bare(line[start + offset]!.text) === figure));
+      return at < 0 ? [] : [{ line, index, at }];
+    });
+    if (found.length !== 1) continue;
+    const { line, at, index } = found[0]!;
+    let from = at;
+    while (from > 0 && !GROUPED.test(line[from - 1]!.text)) from--;
+    const printed = line.slice(from, at).filter((token) => /\p{L}/u.test(token.text)).map((token) => token.text).join(' ');
+    const [own, theirs] = [words([...row.headings, row.label].join(' ')), words(printed)];
+    // An uncaptioned total stays one: text beside it on the line is often another block's (a page footer, a heading).
+    if (own.length === 0) continue;
+    if (theirs.length === 0) {
+      // Figures alone on their line under a caption set elsewhere: a total whose caption slipped,
+      // unless the caption is printed on the lines beside it.
+      if (lines.slice(Math.max(0, index - 3), index + 3).some((near) => words(near.map((token) => token.text).join(' ')).some((word) => words(row.label).some((mine) => sameWord(word, mine, 'layout'))))) continue;
+      row.label = '';
+    } else {
+      if (theirs.some((word) => own.some((mine) => sameWord(word, mine, 'layout')))) continue;
+      row.label = printed;
+    }
+    changed.push(row);
+  }
+  return changed;
+}
