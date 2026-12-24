@@ -830,6 +830,7 @@ export function describeColumns(
     return { index, header, periodEnd, months, kept: !reason, ...(reason ? { reason } : {}) };
   });
   if (kind === 'balance') settleInterimComparative(columns, title, filing);
+  else dropMisdatedInterim(columns, filing);
   // C17: a statement reports no date after its own. A comparative headed "June 30, 2026" in the March
   // 2026 accounts (SFL, MFL) is the previous June misprinted, and would be stored as next year's.
   // Only beside a column that carries the filing's own date: PSX's own record of the period can be wrong.
@@ -871,6 +872,24 @@ function settleInterimComparative(columns: StatementColumn[], title: string, fil
     if (others.size === 1 && monthDay(column.header) === null && yearEnd < own) column.periodEnd = yearEnd;
     else Object.assign(column, { kept: false, reason: 'an interim balance sheet compares with the last year-end, not this day a year earlier' });
   }
+}
+
+/**
+ * C19: an interim profit statement or cash flow compares with the same period a year earlier, so all
+ * its columns end on one day of the year. A column ending on another took its date from elsewhere on
+ * the page (NATF: the quarter to September 2025 dated June 2026, the balance sheet's comparative
+ * beside it on the spread) or was misprinted (FTSM: nine months to March 2023 headed "December 31,
+ * 2022"), and would replace that period's own figures. The filing's period names the day where any
+ * column ends on it, else the latest column does: PSX's own record of the period can be wrong.
+ */
+function dropMisdatedInterim(columns: StatementColumn[], filing: FilingPeriod): void {
+  if (filing.annual ?? !/^\d{4}-/u.test(filing.periodEnded ?? '')) return;
+  const dated = columns.filter((column) => column.kept);
+  const dayOf = (date: string) => date.slice(4).replace('-02-29', '-02-28');
+  const listed = filing.periodEnded && dayOf(filing.periodEnded);
+  const latest = dated.map((column) => column.periodEnd!).sort().at(-1);
+  const own = dated.some((column) => dayOf(column.periodEnd!) === listed) ? listed : latest && dayOf(latest);
+  for (const column of dated) if (dayOf(column.periodEnd!) !== own) Object.assign(column, { kept: false, reason: 'an interim statement compares with the same day a year earlier' });
 }
 
 /**

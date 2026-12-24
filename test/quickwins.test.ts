@@ -1,3 +1,4 @@
+import { sideBySideColumns, titleOffsets } from '../src/statements/pages.js';
 import { describe, expect, it } from 'vitest';
 import type { DocumentAnalysis, PageAnalysis } from '../src/pipeline/analyse.js';
 import { diagnoseFiling, type DiagnosisInput } from '../src/diagnosis.js';
@@ -197,10 +198,37 @@ describe('task period and year-end in the columns (C13, C14)', () => {
     expect(columns('STATEMENT OF FINANCIAL POSITION AS AT 30 SEPTEMBER 2023', ['2023', '2022'], '-09-30')).toEqual(['2023-09-30', '2022-09-30']);
   });
 
+  it('keeps no interim profit column that ends on another day of the year than the statement (C19)', () => {
+    const kept = (headers: string[], periodEnded: string) => describeColumns(headers, 'Statement of Profit or Loss', 'income', { periodEnded, yearEndMonthDay: '-06-30' }).map((column) => column.kept);
+    expect(kept(['Three months ended September 30, 2026', 'Year ended June 30, 2026'], '2026-09-30')).toEqual([true, false]);
+    expect(kept(['Three months ended September 30, 2026', 'Three months ended September 30, 2025'], '2026-09-30')).toEqual([true, true]);
+    // The filing's own column misprinted: the comparative is the one that agrees with its period.
+    expect(kept(['Nine months ended December 31, 2022', 'Nine months ended March 31, 2022'], '2023-03-31')).toEqual([false, true]);
+    // A leap year's February, and an annual filing after a change of year-end.
+    expect(kept(['Six months ended February 29, 2024', 'Six months ended February 28, 2023'], '2024-02-29')).toEqual([true, true]);
+    expect(kept(['Year ended December 31, 2024', 'Year ended June 30, 2023'], '2024')).toEqual([true, true]);
+  });
+
   it('reads an annual filing with no usable period as annual when the task says so', () => {
     const columns = describeColumns(['2019', '2018'], 'Statement of Profit or Loss', 'income', { periodEnded: null, annual: true, yearEndMonthDay: '-06-30' });
     expect(columns.map((column) => `${column.periodEnd}/${column.months}`)).toEqual(['2019-06-30/12', '2018-06-30/12']);
     expect(describeColumns(['2019'], 'Statement of Profit or Loss', 'income', { periodEnded: null, yearEndMonthDay: '-06-30' })[0]!.kept).toBe(false);
+  });
+});
+
+describe('two statements side by side whose titles start on different lines', () => {
+  const profit = (indent: number) => `${' '.repeat(indent)}Condensed Interim Consolidated Statement of Profit or Loss and`;
+  const position = 'Condensed Interim Consolidated Statement of Financial Position (Unaudited)';
+
+  it('gives each title its own half of the spread', () => {
+    const offsets = titleOffsets([profit(120), position, 'As at 30 September 2026'].join('\n'));
+    expect(sideBySideColumns(offsets, 'balance_sheet')).toEqual([0, 118]);
+    expect(sideBySideColumns(offsets, 'income_statement')).toEqual([118, 10_000]);
+  });
+
+  it('does not split titles printed one under the other', () => {
+    expect(titleOffsets([profit(0), position].join('\n'))).toEqual([]);
+    expect(titleOffsets([profit(45), position].join('\n'))).toEqual([]);
   });
 });
 

@@ -274,6 +274,13 @@ describe('a row whose caption is printed on another line (R10)', () => {
     expect(settleCaptions(rows, page)).toEqual([]);
   });
 
+  it('leaves both totals of a side-by-side balance sheet their own captions', () => {
+    const line = () => 'TOTAL EQUITY AND LIABILITIES    26,810,507    24,084,970    TOTAL ASSETS    26,810,507    24,084,970';
+    const rows = ['TOTAL ASSETS', 'TOTAL EQUITY AND LIABILITIES'].map((label, i) => ({ ...row(`p1.r${i}`, label, ['26,810,507', '24,084,970']), page: 1 }));
+    settleCaptions(rows, line);
+    expect(rows.map((item) => item.label)).toEqual(['TOTAL ASSETS', 'TOTAL EQUITY AND LIABILITIES']);
+  });
+
   const settled = (rows: StatementRow[], lines: string[]) => {
     settleCaptions(rows, text(lines));
     return rows.map((item) => [item.headings.join(' > '), item.label, item.cells[0]]);

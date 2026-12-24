@@ -632,12 +632,13 @@ function median(list: number[]): number {
 const GROUPED = /^[([{]?-?\d{1,3}(?:,\d{2,3})+[)\]}]?$/u;
 const bare = (text: string) => text.replace(/[^\d,]/gu, '');
 
-/** Where a row's figures stand together on a printed line: the line and the first figure's place in it. */
+/**
+ * Every place a row's figures stand together on a printed line: the line and the first figure's place
+ * in it. A line can hold them twice (a balance sheet's two halves side by side end on the same total).
+ */
 function placesOf(lines: Token[][], figures: string[]): Array<{ index: number; at: number }> {
-  return lines.flatMap((line, index) => {
-    const at = line.findIndex((_, start) => figures.every((figure, offset) => GROUPED.test(line[start + offset]?.text ?? '') && bare(line[start + offset]!.text) === figure));
-    return at < 0 ? [] : [{ index, at }];
-  });
+  return lines.flatMap((line, index) =>
+    line.flatMap((_, at) => (figures.every((figure, offset) => GROUPED.test(line[at + offset]?.text ?? '') && bare(line[at + offset]!.text) === figure) ? [{ index, at }] : [])));
 }
 
 /** Whether a line prints exactly this caption directly beside figures (a note number may stand between). */

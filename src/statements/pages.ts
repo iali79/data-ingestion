@@ -164,12 +164,22 @@ export function unwrapSideBySideTitles(text: string): string {
   return text;
 }
 
-/** Where each statement title starts on the heading lines that carry two titles side by side. */
+/** Two titles of a spread stand within this many heading lines of each other when one of them wraps. */
+const SPREAD_TITLE_LINES = 3;
+const SPREAD_TITLE_GAP = 40;
+
+/**
+ * Where each statement title starts on the heading lines that carry two titles side by side. When no
+ * line carries two, titles of different statements a line or two apart in separate halves of the page
+ * are side by side as well (NATF: the wrapped "... Statement of Profit or Loss and" starts a line above
+ * the balance sheet's title). Read as one statement, the page dated profit with the balance sheet's columns.
+ */
 export function titleOffsets(text: string): Array<{ type: StatementType; start: number; lineTitles: number }> {
   const offsets: Array<{ type: StatementType; start: number; lineTitles: number }> = [];
   const lines = text.split('\n').filter((line) => line.trim().length > 0).slice(0, HEADING_LINES);
-  for (const line of lines) {
-    const found: Array<{ type: StatementType; start: number }> = [];
+  const alone: Array<{ type: StatementType; start: number; end: number; line: number }> = [];
+  for (const [index, line] of lines.entries()) {
+    const found: Array<{ type: StatementType; start: number; end: number }> = [];
     const cell = /\S+(?:\s\S+)*/gu;
     for (let match = cell.exec(line); match; match = cell.exec(line)) {
       // Matched on the text with ligatures expanded ("Proﬁt"); `start` stays a layout column.
@@ -178,13 +188,18 @@ export function titleOffsets(text: string): Array<{ type: StatementType; start: 
         const prefix = TITLE_PREFIX.exec(part)?.[0] ?? '';
         const rest = part.slice(prefix.length);
         const type = TITLES.find(([, title]) => title.test(rest))?.[0];
-        if (type) found.push({ type, start: match.index });
-        else if (OTHER_TITLE.test(rest)) found.push({ type: 'other' as StatementType, start: match.index });
+        if (type) found.push({ type, start: match.index, end: match.index + match[0].length });
+        else if (OTHER_TITLE.test(rest)) found.push({ type: 'other' as StatementType, start: match.index, end: match.index + match[0].length });
       }
     }
-    if (found.length >= 2) offsets.push(...found.map((item) => ({ ...item, lineTitles: found.length })));
+    if (found.length >= 2) offsets.push(...found.map(({ type, start }) => ({ type, start, lineTitles: found.length })));
+    alone.push(...found.map((item) => ({ ...item, line: index })));
   }
-  return offsets;
+  if (offsets.length > 0) return offsets;
+  const apart = (a: (typeof alone)[number], b: (typeof alone)[number]) =>
+    a.type !== b.type && Math.abs(a.line - b.line) < SPREAD_TITLE_LINES && (a.end <= b.start || b.end <= a.start) && Math.abs(a.start - b.start) >= SPREAD_TITLE_GAP;
+  const spread = alone.filter((item) => alone.some((other) => apart(item, other)));
+  return spread.map(({ type, start }) => ({ type, start, lineTitles: spread.length }));
 }
 
 /** For a statement printed beside another: [its title's start (or 0), the next title's start (or end)). */
