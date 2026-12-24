@@ -106,6 +106,11 @@ export function sleep(ms: number): Promise<void> {
 }
 
 function describe(error: unknown): string {
-  if (error instanceof Error) return error.name === 'AbortError' ? 'timed out' : error.message.slice(0, 200);
+  if (error instanceof Error) {
+    if (error.name === 'AbortError') return 'timed out';
+    // fetch says only "fetch failed"; whether the connection was refused, reset or timed out is in its cause.
+    const code = (error.cause as { code?: unknown } | undefined)?.code;
+    return `${error.message}${typeof code === 'string' ? ` (${code})` : ''}`.slice(0, 200);
+  }
   return 'unknown error';
 }
