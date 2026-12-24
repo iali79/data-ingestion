@@ -48,6 +48,26 @@ const cases: Array<[string, string, Partial<ReturnType<typeof parseBoardMeeting>
     'meeting of the Board of Directors of the Company will be held on Friday 02nd October 2O26 at 05:45 PM, to consider the annual accounts for the year ended June 30th, 2026.',
     { date: '2026-10-02', time: '17:45', periodEnded: '2026-06-30' },
   ],
+  [
+    'the form PSX fills in, year first',
+    'This is to inform you that a meeting of the Board of Directors of the Company will be held on 2026-12-28 at 13:00, at Registered Address to consider the Annual Financial Results for the period ended 2026-09-30 and for declaration of any entitlement. The Company has declared the Closed Period from 2026-12-21 to 2026-12-28.',
+    { date: '2026-12-28', time: '13:00', purpose: 'financial_results', resultsPeriod: 'annual', periodEnded: '2026-09-30' },
+  ],
+  [
+    'the same form for other business',
+    'a meeting of the Board of Directors of the Company will be held on 2026-12-21 at 14:30, at Karachi to consider the matters other than financial results.',
+    { date: '2026-12-21', time: '14:30', purpose: 'other', periodEnded: null },
+  ],
+  [
+    'a moved meeting, at its new time',
+    'This is to inform you that a meeting of the Board of Directors of the Company which was scheduled on 2026-12-14 at 11:00 , at Karachi to consider the Miscellaneous Agendas. for declaration of any entitlement has been rescheduled on 2026-12-15 at 16:00.',
+    { date: '2026-12-15', time: '16:00', purpose: 'other' },
+  ],
+  [
+    'a raised "th" read as marks',
+    "a meeting of the Board of Directors of the Company will be held on Wednesday, 30'* December 2026 at 12:30 p.m., at the registered office to consider the Financial Statements for the year ended 30° September 2026.",
+    { date: '2026-12-30', time: '12:30', purpose: 'financial_results', periodEnded: '2026-09-30' },
+  ],
 ];
 
 describe('parseBoardMeeting', () => {

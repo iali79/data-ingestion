@@ -175,24 +175,27 @@ function fromProse(text: string): Entitlements | null {
   return null;
 }
 
-/** "Share Transfer Books ... closed from <date> to <date>", "book closure from <date> to <date>". */
-export function bookClosure(text: string): { from: string; to: string; at: number } | null {
+/**
+ * "Share Transfer Books ... closed from <date> to <date>", "book closure from <date> to <date>", and
+ * for a day or two "closed on <date>[, and <date>]". An end before the start is the company's own slip
+ * (FABL, October 2026: "from November 5, 2026 to November 7, 2025"); the start, which dates the
+ * entitlement, still stands.
+ */
+export function bookClosure(text: string): { from: string; to: string | null; at: number } | null {
   const anchor = /\b(?:share\s+transfer\s+books?|transfer\s+books?|register\s+of\s+(?:members|shareholders)|book\s+closure)\b/giu;
   for (let m = anchor.exec(text); m; m = anchor.exec(text)) {
     const window = text.slice(m.index, m.index + 360);
-    const from = /\b(?:from|w\.?e\.?f\.?|commencing)\b/iu.exec(window);
+    const from = /\b(?:from|w\.?e\.?f\.?|commencing|closed\s+on)\b/iu.exec(window);
     if (!from) continue;
     const dates = findDates(window.slice(from.index));
     const [first, second] = dates;
-    if (!first || (second && second.at - first.end >= 40)) {
+    if (!first || !second || second.at - first.end >= 40) {
       const loose = looseRange(window.slice(from.index, from.index + 160));
       if (loose) return { ...loose, at: m.index };
     }
     if (!first) continue;
-    // A one-day closure is written "on <date>" or "from X to X".
     const to = second && second.at - first.end < 40 ? second.date : first.date;
-    if (to < first.date) continue;
-    return { from: first.date, to, at: m.index };
+    return { from: first.date, to: to < first.date ? null : to, at: m.index };
   }
   return null;
 }
@@ -201,8 +204,8 @@ const MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'se
 const LOOSE_DAY = String.raw`(\d{1,2})(?:st|nd|rd|th|["”'’])?\s*(?:of\s+)?([a-z]{3,9})\.?(?:,?\s*(\d{4}))?`;
 
 /**
- * "from Monday, 17" October to Saturday 29" October 2016": an OCR'd "th" and the year only on the
- * second date, which `findDates` cannot read as a pair. The missing year is the other date's.
+ * "from Monday, 17" October to Saturday 29" October 2016": the year only on the second date, which
+ * `findDates` cannot read as a pair. The missing year is the other date's.
  */
 function looseRange(fragment: string): { from: string; to: string } | null {
   const m = new RegExp(String.raw`from\s+(?:[a-z]+day,?\s+)?${LOOSE_DAY}\s+(?:to|till|until|-)\s+(?:[a-z]+day,?\s+)?${LOOSE_DAY}`, 'iu').exec(fragment);
