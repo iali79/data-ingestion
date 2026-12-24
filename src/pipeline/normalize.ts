@@ -80,6 +80,8 @@ const NUMERIC_DATE = /\b(\d{1,2})[./-](\d{1,2})[./-]((?:19|20)\d{2})\b/gu;
 const HYPHEN_MONTH_DATE = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([a-z]*\.?)-(\d{1,2}),?\s*((?:19|20)\d{2})(?![\d,])/giu;
 /** "March 31,2024", "SEPTEMBER 30 ,2024": the year glued to the day's comma, which the year pattern (no comma before) would not read. */
 const GLUED_YEAR = /\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d{1,2})\s*,((?:19|20)\d{2})(?![\d,])/giu;
+/** "Sep, 30,2026", "June,30 2026": a comma between the month and its day. */
+const COMMA_DAY = /\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?\s*,\s*(\d{1,2})\s*,?\s*((?:19|20)\d{2})(?![\d,])/giu;
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /**
@@ -121,6 +123,7 @@ export function expandShortDates(text: string): string {
   const expanded = text
     .replace(SPACED_YEAR, (whole, a: string, b: string, c: string, d: string) => (`${a}${b}` === '20' || `${a}${b}` === '19' ? `${a}${b}${c}${d}` : whole))
     .replace(HYPHEN_MONTH_DATE, (_whole, month: string, rest: string, day: string, year: string) => `${month}${rest} ${day}, ${year}`)
+    .replace(COMMA_DAY, (_whole, month: string, day: string, year: string) => `${month} ${day}, ${year}`)
     .replace(GLUED_YEAR, (_whole, monthDay: string, year: string) => `${monthDay}, ${year}`)
     .replace(SHORT_MONTH_DATE, (whole, day: string, month: string, year: string) => {
       const index = MONTHS.indexOf(month.toLowerCase().slice(0, 3));
@@ -156,6 +159,9 @@ const MONTH_BEFORE_YEAR = new RegExp(`\\b${MONTH_NAME}(?=\\s*[,-]?\\s*(?:19|20)\
 const PERIOD_ENDED = /\bperiod\s+ended\b/iu;
 const PERIOD_PHRASE = /\b(three|3)[-\s]months?\b|\bquarter\b|\b(six|6)[-\s]months?\b|\bhalf[-\s]?year|\b(nine|9)[-\s]months?\b|\b(twelve|12)[-\s]months?\b|\byear\s+ended\b/iu;
 const NOTE_REF = /^\d{1,2}(?:\.\d{1,2}){0,2}(?:\s*[&,]\s*\d{1,2}(?:\.\d{1,2}){0,2})*$/u;
+/** What OCR makes of a dash leader beside a figure: "1,427,959 —eeeee SS", "a 664,548", "~~ 116,807,873". No bracket, digit or real word; a dash before a figure can be its minus sign and is not one. */
+const LEADER = '[\\s—–\\-_~|=:;.\'"ensacoENSCAO]{1,14}';
+const BESIDE_LEADER = new RegExp(`^(?:[a-z~_|=]{1,3}\\s)?\\s*(\\(?\\d{1,3}(?:,\\d{3})+\\)?)(?:\\s${LEADER})?$`, 'u');
 const FIGURE = /^\(?-?\d{1,3}(?:,\d{3})*(?:\.\d+)?\)?$|^\(?-?\d+(?:\.\d+)?\)?$/u;
 const DASH = /^[-–—]+$/u;
 const PERIOD_WINDOW_DAYS = 540;
@@ -407,7 +413,9 @@ function splitFusedRows(rows: StatementRow[], scanned: (row: StatementRow) => bo
     const k = parts[0]?.length ?? 0;
     if (k < 2 || !parts.every((tokens) => tokens.length === k && tokens.every((token) => parseFigure(token) !== null))) continue;
     const total = k === 2 ? second.exec(row.label) : null;
-    const captions = total ? [total[1]!, total[2]!] : scanned(row) && k <= 4 ? captionsOf(row.label, k) : null;
+    // "TOTAL ASSETS | 8,648,689 18,812,831": the subtotal above it, which has no caption, and the grand total.
+    const grand = k === 2 && /^total (?:assets|(?:equity|capital) and liabilities)\b/iu.test(row.label) && parts.every(([upper, lower]) => parseFigure(lower!)! > parseFigure(upper!)!);
+    const captions = grand ? ['', row.label] : total ? [total[1]!, total[2]!] : scanned(row) && k <= 4 ? captionsOf(row.label, k) : null;
     if (!captions) continue;
     const split = captions.map((label, j): StatementRow => {
       const cells = parts.map((tokens) => tokens[j]!);
@@ -879,6 +887,7 @@ export function describeColumns(
   // Only beside a column that carries the filing's own date: PSX's own record of the period can be wrong.
   if (filing.periodEnded && columns.some((column) => column.kept && column.periodEnd === filing.periodEnded))
     for (const column of columns.filter((item) => item.kept && item.periodEnd! > filing.periodEnded!)) Object.assign(column, { kept: false, reason: 'dated after the statement itself' });
+  dropSwappedYears(columns);
   const seen = new Map<string, number>();
   for (const column of columns) if (column.kept) seen.set(`${column.periodEnd}|${column.months}`, (seen.get(`${column.periodEnd}|${column.months}`) ?? 0) + 1);
   for (const column of columns) {
@@ -933,6 +942,20 @@ function dropMisdatedInterim(columns: StatementColumn[], filing: FilingPeriod): 
   const latest = dated.map((column) => column.periodEnd!).sort().at(-1);
   const own = dated.some((column) => dayOf(column.periodEnd!) === listed) ? listed : latest && dayOf(latest);
   for (const column of dated) if (dayOf(column.periodEnd!) !== own) Object.assign(column, { kept: false, reason: 'an interim statement compares with the same day a year earlier' });
+}
+
+/**
+ * C22: PSX filers print the latest period first. OCR can return the two years of one heading in the
+ * other order (JSML: "2025 2026" over the quarter, beside nine months read the right way round),
+ * which would store each year's figures as the other's.
+ */
+function dropSwappedYears(columns: StatementColumn[]): void {
+  const dated = columns.filter((column) => column.kept);
+  for (const months of new Set(dated.map((column) => column.months))) {
+    const group = dated.filter((column) => column.months === months);
+    if (!group.some((column, index) => index > 0 && column.periodEnd! > group[index - 1]!.periodEnd! && column.periodEnd!.slice(4) === group[index - 1]!.periodEnd!.slice(4))) continue;
+    for (const column of group) Object.assign(column, { kept: false, reason: 'the years read oldest first, against the order filings print them in' });
+  }
 }
 
 /**
@@ -1071,6 +1094,8 @@ export function parseFigure(input: string): number | null {
   // A unit header the table model glued to the first body figure: "51.33 -------------- (Rupees)", "1.18 (Rupees)".
   const raw = input.replace(/(?<=\d\)?)\s+(?:[-–—_]{3,}.*|\(rupees\)[-–—_\s]*)$/iu, '');
   if (fusedFigures(raw)) return null;
+  const beside = BESIDE_LEADER.exec(raw.trim());
+  if (beside && /[a-z~]/iu.test(raw)) return parseFigure(beside[1]!);
   let text = raw.replace(/\s+/gu, '').replace(/−/gu, '-').replace(/^[|\[\]'‘’"“”_=—§]+(?=[\d(])/u, '').replace(/[|\[\]'‘’"“”_*†‡]+$/u, '').replace(/[.,:]+$/u, '');
   if (DASH.test(text) || /^nil$/iu.test(text)) return 0;
   if (text === '') return null;

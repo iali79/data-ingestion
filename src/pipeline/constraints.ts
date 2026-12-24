@@ -2,7 +2,7 @@ import type { Statement } from '../financials/definitions.js';
 import type { Figures, PeriodFigures, ReportedValue } from '../financials/derive.js';
 import { EXPENSES, PER_SHARE } from '../financials/conventions.js';
 import { holds, residual, type CellRef, type Constraint, type Term } from './constraint-types.js';
-import { isAuthorisedCapital, LABEL_RULES, matchRows, normalizeLabel, placeRows, type Match, type Under } from './labels.js';
+import { closingLine, isAuthorisedCapital, LABEL_RULES, matchRows, normalizeLabel, placeRows, type Match, type Under, sameTotals } from './labels.js';
 import type { StatementRow, StatementTable } from './normalize.js';
 import { TOTAL_LABEL, totalRuns } from './validate.js';
 
@@ -40,19 +40,18 @@ const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:p
 const PRE_LEVY = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period|quarter))?(?: -)? before\b.*\b(?:lev(?:y|ies)|minimum|final)\b`, 'u');
 const PBT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period|quarter))?(?: -)? before (?:income )?tax(?:ation)?$`, 'u');
 const PAT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?|for the (?:year|period|quarter))$`, 'u');
-const CLAIMS_TOTAL = /^total (?:equity|capital) and liabilities$|^total liabilities and (?:(?:certificate|unit|share) ?holders' )?(?:equity|capital)$/u;
+const CLAIMS_TOTAL = /(?:^| )total (?:equity|capital) and liabilities(?: contingencies and commitments)?$|^total liabilities and (?:(?:certificate|unit|share) ?holders' )?(?:equity|capital)$/u;
 
 /**
  * The claims side's grand total where the page prints it without a caption (JDWS): the last line of
- * that side, when it is the total assets figure in every column. A last line that is not says
+ * that side, when it is the total assets figure in every column read. A last line that is not says
  * nothing, since it can be a section's subtotal.
  */
 function uncaptionedClaimsTotal(table: StatementTable, assets: { table: number; row: string }): StatementRow | undefined {
   const placed = placeRows(table.rows);
-  const last = table.rows.findLast((row) => placed.get(row.id)?.side === 'claims' && row.values.some((value) => value !== null));
+  const last = closingLine(table.rows, placed, 'claims');
   const total = table.rows.find((row) => row.id === assets.row);
-  if (!last || !total || last === total || normalizeLabel(last.label)) return undefined;
-  return last.values.every((value, column) => value !== null && value === total.values[column]) ? last : undefined;
+  return last && total && last !== total && sameTotals(last, total) ? last : undefined;
 }
 const LEVY_RULE = LABEL_RULES.income.find((rule) => rule.item === 'levies')!;
 
@@ -617,8 +616,10 @@ function identities(context: Context): Constraint[] {
       // advisory when another figure is printed among them (cash acquired on an amalgamation, an
       // exchange line no label rule claims, an IFRS 9 adjustment to opening cash).
       if (all('cash_at_beginning', 'net_change_in_cash', 'cash_at_end')) {
-        const items = ['cash_at_beginning', 'net_change_in_cash', ...(group.has('fx_adjustments') ? ['fx_adjustments'] : []), 'cash_at_end'];
-        const terms = [t('cash_at_beginning', 1), t('net_change_in_cash', 1), ...(group.has('fx_adjustments') ? [t('fx_adjustments', 1)] : []), t('cash_at_end', -1)];
+        // An exchange line printed above the net change is already inside it (BOK).
+        const exchange = group.has('fx_adjustments') && context.rowIndex(get('fx_adjustments').cell!) > context.rowIndex(get('net_change_in_cash').cell!) ? ['fx_adjustments'] : [];
+        const items = ['cash_at_beginning', 'net_change_in_cash', ...exchange, 'cash_at_end'];
+        const terms = [t('cash_at_beginning', 1), t('net_change_in_cash', 1), ...exchange.map((item) => t(item, 1)), t('cash_at_end', -1)];
         constraints.push(constraint('F5', `F5 ${period}`, 'opening cash + net change (+ exchange differences) = closing cash', terms, { advisory: loose(items, 'cash_at_end') }));
       }
     }
@@ -626,7 +627,7 @@ function identities(context: Context): Constraint[] {
   return constraints;
 }
 
-const NET_ASSETS_LABEL = /^net assets$/u;
+const NET_ASSETS_LABEL = /^net assets$|^net capital employed$/u;
 
 /**
  * B6 and B7, the net-assets layout banks print: assets, liabilities, a "NET ASSETS" line, then the
@@ -645,6 +646,11 @@ function netAssetsLayout(context: Context): Constraint[] {
     if (table.statementType !== 'balance_sheet') continue;
     const net = table.rows.findIndex((row) => NET_ASSETS_LABEL.test(normalizeLabel(row.label)));
     if (net < 0) continue;
+    const layout = netCurrentAssetsLayout(context, table, index, net);
+    if (layout.length > 0) {
+      constraints.push(...layout);
+      continue;
+    }
     const isSum = (row: number) => context.sums.has(`${index}:${table.rows[row]!.id}`);
     const lastSumBefore = (limit: number) => {
       for (let row = limit - 1; row >= 0; row--) if (isSum(row)) return row;
@@ -676,6 +682,27 @@ function netAssetsLayout(context: Context): Constraint[] {
     }
   }
   return constraints;
+}
+
+/**
+ * B6 and B7 for the layout companies print ending in net assets (RMPL, PAKT): non-current assets, net
+ * current assets, non-current liabilities, "Net assets", then the equity that makes it up.
+ */
+function netCurrentAssetsLayout(context: Context, table: StatementTable, index: number, net: number): Constraint[] {
+  const parts = [['total_non_current_assets', 1], ['total_current_assets', 1], ['total_current_liabilities', -1], ['total_non_current_liabilities', -1]] as const;
+  const equity = table.rows.findLast((row, at) => at > net && row.values.some((value) => !!value));
+  if (!equity || normalizeLabel(equity.label)) return [];
+  return table.columns.filter((column) => column.kept).flatMap((column) => {
+    const group = context.groups.get(groupKey('balance', column.periodEnd!, 0, table.basis));
+    const found = parts.map(([item, sign]) => ({ value: group?.get(item), sign }));
+    if (!found.every(({ value }) => value?.cell?.table === index) || [table.rows[net]!, equity].some((row) => !hasValue(row, column.index))) return [];
+    const term = (row: StatementRow, sign: 1 | -1): Term => ({ cell: { table: index, row: row.id, column: column.index }, sign, scale: table.unitScale });
+    const id = `t${index} c${column.index}`;
+    return [
+      constraint('B6', `B6 ${id}`, 'non-current assets + current assets - liabilities = net assets', [...found.map(({ value, sign }) => context.term(value!, sign)), term(table.rows[net]!, -1)]),
+      constraint('B7', `B7 ${id}`, 'net assets = equity', [term(table.rows[net]!, 1), term(equity, -1)]),
+    ];
+  });
 }
 
 /**

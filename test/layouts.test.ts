@@ -150,3 +150,58 @@ describe("a cash flow's last lines overleaf", () => {
     expect(pagesOf('                 2026      2025\nNumber of employees     4,111    3,222\nAverage number of employees    9,111    5,222')).toEqual([1]);
   });
 });
+
+describe('scans that lose a line, a comma or half a caption', () => {
+  const sheet = (claimsTotal: string) => [
+    row('Property, plant and equipment', ['250,000'], ['ASSETS', 'NON-CURRENT ASSETS']), row('Trade debts', ['300,000'], ['CURRENT ASSETS']), row('Cash and bank balances', ['']), row('', ['600,000']),
+    row('Share capital', ['400,000'], ['EQUITY AND LIABILITIES', 'SHARE CAPITAL AND RESERVES']), row('Reserves', ['60,000']), row('Trade and other payables', [''], ['CURRENT LIABILITIES']), { ...row('', [claimsTotal]), id: 'claims total' },
+  ];
+
+  it('takes the figure that closes both sides for total assets though an asset line is unreadable', () => {
+    expect(items('balance', sheet('600,000'))).toMatchObject({ total_assets: 600_000 });
+  });
+
+  it('leaves it alone when the sides close on different figures', () => {
+    expect(items('balance', sheet('600,900'))).not.toHaveProperty('total_assets');
+  });
+
+  it.each([['Sep, 30,2026', 'Sep 30, 2026'], ['June,30 2026 (Audited)', 'June 30, 2026 (Audited)']])('dates %s', (printed, date) => {
+    expect(expandShortDates(printed)).toBe(date);
+  });
+
+  it.each([['1,427,959 —eeeee SS', 1_427_959], ['a 664,548', 664_548], ['~~ (116,807)', -116_807]])('reads the figure in %s', (cell, value) => {
+    expect(parseFigure(cell)).toBe(value);
+  });
+
+  it.each(['10,000 shares', '- 1,289 ee', '8 45,533,482', '1,234 )ee'])('does not read %s as a figure', (cell) => {
+    expect(parseFigure(cell)).toBeNull();
+  });
+
+  it.each([
+    ['net_change_in_cash', 'Net increases (decrease) in cash and cash equivalents', []],
+    ['net_change_in_cash', 'during the year', ['Net decrease in cash and cash equivalents']],
+    ['net_change_in_cash', 'Decrase in cash and cash equivalents', []],
+    ['net_change_in_cash', 'NET INCREASE I (DECREASE) IN CASH AND CASH EQUIVALENTS', []],
+    ['net_change_in_cash', 'Net (decrease in ) / increase from cash and cash equivalents', []],
+    ['net_change_in_cash', 'Increase in cash and bank balances for the period', []],
+    ['net_change_in_cash', 'Net increase in cash and cash equivalents (atb+c)', []],
+    ['cash_at_beginning', 'Cash and bank balances at beginning of the year', []],
+    ['cash_at_end', 'Cash and cash equivallents at the end of the year', []],
+    ['cash_at_end', 'Cash and cash equivaients at the end of the quarter', []],
+  ])('%s: %s', (item, label, headings) => {
+    expect(items('cash_flow', [row(label, ['5,000'], headings)])).toEqual({ [item]: 5000 });
+  });
+});
+
+it('does not keep a quarter whose years OCR returned in the other order', () => {
+  const columns = describeColumns(['Nine Months Ended June 30 2026', 'Nine Months Ended June 30 2025', 'Three Months Ended June 30 2025', 'Three Months Ended June 30 2026'], '', 'income', { periodEnded: '2026-06-30' });
+  expect(columns.map((column) => column.kept)).toEqual([true, true, false, false]);
+});
+
+it.each(['Effect of exchange rate changes on cash and cash equivalents', 'Increase in cash and cash equivalents due to amalgamation'])('does not take "%s" for the net change', (label) => {
+  expect(items('cash_flow', [row(label, ['5,000'])])).not.toHaveProperty('net_change_in_cash');
+});
+
+it('reads captions whose font lost its "ti" ligature', () => {
+  expect(items('balance', [row('Trade and other payables', ['200'], ['EQUITY AND LIABILITIES', 'Current Liabili\uFFFDes']), row('Unpaid dividend', ['50']), row('', ['250'])])).toMatchObject({ total_current_liabilities: 250 });
+});

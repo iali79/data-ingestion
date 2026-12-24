@@ -346,8 +346,8 @@ function deliveredFigures(values: ReportedValue[], statement: Pick<SelectedState
 }
 
 /**
- * Rule T5: a statement that delivered nothing from its native pages is read again from their word boxes
- * (wordReadings), kept on P10's terms: its arithmetic closes and nothing delivered before is lost.
+ * Rule T5: every native statement is read again from its pages' word boxes (wordReadings), kept on P10's
+ * terms: it delivers more and nothing delivered before is lost or changed.
  */
 export async function readFromWords<Reading extends { proved: ProofResult }>(
   statements: SelectedStatement[],
@@ -357,7 +357,6 @@ export async function readFromWords<Reading extends { proved: ProofResult }>(
   dir: string,
 ): Promise<{ current: Reading; pages: PageTables[] }> {
   for (const statement of statements) {
-    if (deliveredFigures(current.proved.values, statement) > 0) continue;
     const own = pages.filter((page) => statement.pages.includes(page.pageNumber));
     const readings = await Promise.all(own.map((page) => wordReadings(page, path.join(dir, `native-${page.pageNumber}.pdf`))));
     for (let attempt = 0; attempt < Math.max(0, ...readings.map((found) => found.length)); attempt++) {
@@ -374,16 +373,11 @@ export async function readFromWords<Reading extends { proved: ProofResult }>(
 /**
  * Rule P10: the alternate page's reading replaces the selected one only when the statement then
  * delivers figures (each confirmed by the arithmetic, as V6 requires of every figure) and no
- * statement and basis delivers fewer than before.
+ * figure delivered before is lost or changed.
  */
 export function improves(before: ReportedValue[], after: ReportedValue[], statement: Pick<SelectedStatement, 'statementType' | 'basis'>): boolean {
-  if (deliveredFigures(after, statement) === 0) return false;
-  const groups = new Set(before.map((value) => `${value.statement}|${value.basis}`));
-  return [...groups].every((group) => {
-    const [kind, basis] = group.split('|') as [ReportedValue['statement'], string];
-    const count = (values: ReportedValue[]) => values.filter((value) => value.statement === kind && value.basis === basis).length;
-    return count(after) >= count(before);
-  });
+  if (deliveredFigures(after, statement) <= deliveredFigures(before, statement)) return false;
+  return before.every((old) => after.some((value) => value.statement === old.statement && value.basis === old.basis && value.key === old.key && value.periodEnd === old.periodEnd && value.months === old.months && value.value === old.value));
 }
 
 /** The classification with `alternate` in place of `statement`; its pages are selected and the choice is recorded in their reasons. */

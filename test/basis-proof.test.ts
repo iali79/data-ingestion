@@ -602,8 +602,12 @@ describe('grand totals printed without captions, claims first (B5)', () => {
     expect(prove(sheet(['1,200', '1,000'])).kept).toEqual(new Set(['balance|unknown']));
   });
 
+  it('allows the one unit of rounding filers leave between the two sides', () => {
+    expect(prove(sheet(['1,200', '1,001'])).kept).toEqual(new Set(['balance|unknown']));
+  });
+
   it('proves nothing when it differs in one column', () => {
-    expect(prove(sheet(['1,200', '1,001'])).kept).toEqual(new Set());
+    expect(prove(sheet(['1,200', '1,010'])).kept).toEqual(new Set());
   });
 });
 
@@ -660,4 +664,31 @@ describe('a caption the table reader lost (R11)', () => {
     ];
     expect(delivered('income', rows)).toEqual(['admin_expenses', 'gross_profit', 'other_income', 'profit_before_tax']);
   });
+});
+
+describe('a balance sheet that ends in net assets (B6, B7)', () => {
+  const sheet = (net: string) => [table('balance_sheet', 'unknown', [
+    row('n1', 'Property, plant and equipment', ['700', '600'], ['NON-CURRENT ASSETS']), row('n2', 'Long term deposits', ['50', '50']), row('n3', '', ['750', '650']),
+    row('c1', 'Trade debts', ['300', '200'], ['CURRENT ASSETS']), row('c2', 'Cash and bank balances', ['100', '100']), row('c3', '', ['400', '300']),
+    row('l1', 'Trade and other payables', ['200', '150'], ['CURRENT LIABILITIES']), row('l2', 'Unclaimed dividend', ['50', '50']), row('l3', '', ['250', '200']),
+    row('w', 'Net current assets', ['150', '100']),
+    row('m1', 'Deferred taxation', ['60', '40'], ['NON-CURRENT LIABILITIES']), row('m2', 'Lease liabilities', ['40', '10']), row('m3', '', ['100', '50']),
+    row('na', 'Net assets', [net, '700']),
+    row('e1', 'Share capital', ['500', '500'], ['SHARE CAPITAL AND RESERVES']), row('e2', 'Reserves', ['300', '200']), row('e3', '', ['800', '700']),
+  ], [])];
+
+  it('is published when assets less liabilities are the net assets and the equity', () => {
+    expect(prove(sheet('800')).kept).toEqual(new Set(['balance|unknown']));
+  });
+
+  it('is not when the net assets are another figure', () => {
+    expect(prove(sheet('880')).unproven.map((item) => item.reason).join()).toContain('BA5');
+  });
+});
+
+it('leaves an exchange line printed above the net change out of the bridge to closing cash (BOK)', () => {
+  const flow = (rows: StatementRow[]) => prove([table('cash_flow', 'unknown', rows, [])]).kept;
+  const [fx, net, open, close] = [row('f', 'Effects of exchange rate changes on cash and cash equivalents', ['(30)', '20']), row('c', '(Decrease) / increase in cash and cash equivalents', ['200', '100']), row('o', 'Cash and cash equivalents at beginning of the period', ['1,000', '900']), row('e', 'Cash and cash equivalents at end of the period', ['1,200', '1,000'])];
+  expect(flow([fx!, net!, open!, close!])).toEqual(new Set(['cash_flow|unknown']));
+  expect(flow([net!, fx!, open!, close!])).toEqual(new Set());
 });

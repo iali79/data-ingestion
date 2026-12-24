@@ -63,7 +63,7 @@ const cashOn = (day: string) => {
   const month = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
   return String.raw`^cash (?:and|&) cash equivalents? (?:as )?(?:at|on) (?:${month} ${day}|${day} ${month}),?(?: 20\d{2})?$`;
 };
-const CASH_HELD = 'cash (?:and|&) (?:cash equivalents?|bank balances)';
+const CASH_HELD = 'cash (?:and|&) (?:cash equivalents?|bank balances?)';
 
 /**
  * "Net cash flow (used in) / generated from operating activities" and the wordings around it: the
@@ -75,7 +75,15 @@ const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp 
 
 /** A section's total printed without "net" ("Cash provided by operating activities"): only where it closes the section (closingTotals). */
 const PLAIN_SECTION_TOTAL = /^cash (?:flows? )?(?:provided|generated|used|from|\(?used)\)?.* (operating|investing|financing) activities$/u;
-const NET_CHANGE = /^net cash (?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)+ ?(?:from )?all activities$|^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:i\p{L}{1,4}crease|decrease)\)?)?|change) in cash (?:and|&) cash equivalents?(?: during the (?:year|period|quarter))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u;
+/** "increase", "decrease" and what OCR makes of them ("Decrase"). */
+const RISE = String.raw`\(?(?:i\p{L}{1,4}cr\p{L}{2,6}|decr\p{L}{2,6})(?: in ?)?\)?`;
+/** The wordings are loose because the line is only published when it bridges opening and closing cash (F5) or adds up the sections (F4). */
+const NET_CHANGE = new RegExp(
+  String.raw`^net cash (?:flows? )?(?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)+ ?(?:from )?all activities$|` +
+  String.raw`^(?:n[eo]t )?(?:${RISE}(?: ?[/il|]? ?${RISE})?|change) ?(?:in|from)? ?${CASH_HELD}(?: (?:for|during) the (?:year|period|quarter))?(?: \(? ?a ?[+t] ?b ?[+t] ?c ?\)?)?$`,
+  'u',
+);
+const cashAt = (when: string) => String.raw`^${CASH_HELD}(?:,| -)? (?:(?:as )?at )?(?:the )?${when}(?: of(?: the)?(?: (?:year|period|quarter))?)?$`;
 
 const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?`;
 
@@ -176,8 +184,8 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('cash_from_financing', sectionTotal('financing')),
     rule('net_change_in_cash', NET_CHANGE),
     rule('fx_adjustments', new RegExp(String.raw`^(?:net )?(?:foreign )?exchange (?:differences?|${GAIN_LOSS})(?: on (?:translating )?${CASH_HELD})?$|^e(?:ff|ﬀ)ects? of (?:foreign )?exchange rate changes|^e(?:ff|ﬀ)ects? of (?:movements?|changes?) in (?:foreign )?exchange rates?|^(?:currency|exchange) translation differences? on ${CASH_HELD}$|^exchange differences on translation of foreign operations$`, 'u'), { outside: true }),
-    rule('cash_at_beginning', new RegExp(String.raw`^cash (?:and|&) cash equivalents? (?:- )?at (?:the )?beginning(?: of(?: the)?(?: (?:year|period|quarter))?)?$|^opening cash (?:and|&) cash equivalents?$|${cashOn('0?1(?:st)?')}`, 'u')),
-    rule('cash_at_end', new RegExp(String.raw`^cash (?:and|&) cash equivalents? (?:- )?at (?:the )?end(?: of(?: the)?(?: (?:year|period|quarter))?)?$|^closing cash (?:and|&) cash equivalents?$|${cashOn('(?:28|29|30|31)(?:st|th)?')}`, 'u')),
+    rule('cash_at_beginning', new RegExp(String.raw`${cashAt('(?:beginning|start)')}|^opening ${CASH_HELD}$|${cashOn('0?1(?:st)?')}`, 'u')),
+    rule('cash_at_end', new RegExp(String.raw`${cashAt('(?:end|close)')}|^closing ${CASH_HELD}$|${cashOn('(?:28|29|30|31)(?:st|th)?')}`, 'u')),
   ],
 };
 
@@ -207,6 +215,9 @@ export function normalizeLabel(label: string): string {
     // "long-term" is one word; "stock-in-trade - net" and "trade debts- net" are separated.
     .replace(/(\w)(\s*)-(\s*)(?=\w)/gu, (_, before: string, left: string, right: string) => (left || right ? `${before} - ` : `${before}-`))
     .replace(/\bnon - current\b/gu, 'non-current')
+    // A font that maps its "ti" ligature to nothing: "Liabili\uFFFDes" (FCL).
+    .replace(/(?<=\p{L})\uFFFD(?=\p{L})/gu, 'ti')
+    .replace(/\bequiv(?!alents?\b)[a-z]{3,8}\b/gu, 'equivalents')
     .replace(/\s+/gu, ' ')
     .trim();
 }
@@ -273,7 +284,7 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
     const where = placed.get(row.id) ?? {};
     // A bank's whole-side headings say nothing about current or non-current, so they place no rule.
     const heading = where.under?.startsWith('bank_') ? undefined : where.under;
-    const label = normalizeLabel(row.label);
+    const label = wholeCaption(row);
     if (!label) {
       const total = uncaptionedTotal(kind, rows, index, placed);
       if (total) matches.push({ row, items: [total.item], rule: total.rule });
@@ -366,6 +377,13 @@ function closingTotals(rows: StatementRow[], matches: Match[]): Match[] {
   });
 }
 
+/** "Net decrease in cash and cash equivalents" over "during the year": a caption wrapped before its figures, the first line read as a heading. */
+function wholeCaption(row: StatementRow): string {
+  const label = normalizeLabel(row.label);
+  const wrapped = /^(?:during|for) the (?:year|period|quarter)$/u.test(label) ? row.headings.at(-1) : undefined;
+  return wrapped ? normalizeLabel(`${wrapped} ${row.label}`) : label;
+}
+
 function addsUpUnder(rows: StatementRow[], index: number, under: string, placed: Map<string, Placement>): boolean {
   return addsUp(rows[index]!, rows.slice(0, index).filter((item) => placed.get(item.id)?.under === under && normalizeLabel(item.label) && !isAuthorisedCapital(item)));
 }
@@ -377,13 +395,38 @@ const SUBTOTAL_OF_ASSETS = /^total (?:non[- ]?)?current assets$/u;
  * captioned line of an assets side that has current assets, lines before them (under "NON-CURRENT
  * ASSETS" or no such heading, POL) and no captioned total of its own.
  * Of two such lines (assets held for sale printed between them) the last is the total.
+ * It is also total assets when it closes its side with the figures that close the other (R14).
  */
 function closesAssets(rows: StatementRow[], index: number, placed: Map<string, Placement>): boolean {
   if (placed.get(rows[index]!.id)?.side !== 'assets' || rows.some((row) => /^total assets$/u.test(normalizeLabel(row.label)))) return false;
+  if (closesBothSides(rows, index, placed)) return true;
   const lines = rows.slice(0, index).filter((row) => placed.get(row.id)?.side === 'assets' && normalizeLabel(row.label) && !SUBTOTAL_OF_ASSETS.test(normalizeLabel(row.label)));
   const headings = new Set(lines.map((row) => placed.get(row.id)?.under));
   if (!headings.has('current_assets') || headings.size < 2 || !addsUp(rows[index]!, lines)) return false;
   return !rows.slice(index + 1).some((row, offset) => !normalizeLabel(row.label) && closesAssets(rows, index + 1 + offset, placed));
+}
+
+/**
+ * R14: a sheet with a line OCR could not read adds up nowhere, but its two sides still close on one
+ * figure. Both closing lines must be uncaptioned, and total assets the largest line of its side.
+ */
+function closesBothSides(rows: StatementRow[], index: number, placed: Map<string, Placement>): boolean {
+  const [assets, claims] = [closingLine(rows, placed, 'assets'), closingLine(rows, placed, 'claims')];
+  if (!assets || !claims || assets !== rows[index] || !sameTotals(assets, claims)) return false;
+  const lines = rows.slice(0, index).filter((row) => placed.get(row.id)?.side === 'assets');
+  return lines.length > 2 && lines.every((line) => line.values.every((value, column) => (value ?? 0) <= (assets.values[column] ?? Infinity)));
+}
+
+/** The last line of a side that prints a figure, when it has no caption. A nil contingencies line below the total is none. */
+export function closingLine(rows: StatementRow[], placed: Map<string, Placement>, side: Side): StatementRow | undefined {
+  const last = rows.findLast((row) => placed.get(row.id)?.side === side && row.values.some((value) => !!value));
+  return last && !normalizeLabel(last.label) ? last : undefined;
+}
+
+/** Two printings of one total: every column read in both agrees, to the rounding filers leave between the sides (LSEVL: 3,275,789 and 3,275,790). */
+export function sameTotals(a: StatementRow, b: StatementRow): boolean {
+  const pairs = a.values.flatMap((value, column) => (value === null || (b.values[column] ?? null) === null ? [] : [[value, b.values[column]!] as const]));
+  return pairs.length > 0 && pairs.every(([x, y]) => Math.abs(x - y) <= 1);
 }
 
 /** Whether the lines that print a figure add up to `row` in a column where every one of them was read. */

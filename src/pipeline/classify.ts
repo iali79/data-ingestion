@@ -414,6 +414,18 @@ function otherSideOf(page: string, next: string): boolean {
   return assets !== claims && nextAssets !== nextClaims && assets === nextClaims;
 }
 
+/** How each statement opens; a page that prints it starts a statement, not the rest of one. */
+const OPENING: Partial<Record<StatementType, RegExp>> = {
+  balance_sheet: ASSETS_SIDE,
+  cash_flow: /\b(?:profit|loss)\)?\s+before\s+(?:levies|(?:income\s+)?tax)|\boperating\s+activities\b/iu,
+};
+
+/** The same title over the lines that close the statement (MFL's financing section, JSGCL's liabilities). */
+function closesOverleaf(type: StatementType, page: string, next: string): boolean {
+  const opening = OPENING[type];
+  return !!opening && opening.test(page) && !CLOSING[type].test(page) && !opening.test(next) && CLOSING[type].test(next) && figureLines(next) >= 2;
+}
+
 /**
  * The statement goes on overleaf when this page lacks its closing captions and the next page
  * carries a table with no title of its own, or the same title over the other side of the balance sheet.
@@ -428,7 +440,8 @@ function continuesOnto(type: StatementType, page: PageAnalysis, next: PageAnalys
     const heading = headingCandidates(pageText);
     const title = titlesIn([...heading.segments, ...heading.joined], page.kind === 'scanned').find((item) => item.type === type);
     const [only, ...more] = nextTitles;
-    return type === 'balance_sheet' && only!.type === type && more.length === 0 && only!.basis === (title?.basis ?? null) && otherSideOf(pageText, nextText);
+    if (only!.type !== type || more.length > 0 || only!.basis !== (title?.basis ?? null)) return false;
+    return (type === 'balance_sheet' && otherSideOf(pageText, nextText)) || closesOverleaf(type, pageText, nextText);
   }
   if (titlesIn([undoubled(segments)]).length > 0) return false;
   if (OTHER_TITLE.test(segments.join(' '))) return false;
