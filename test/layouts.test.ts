@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import type { PageAnalysis } from '../src/pipeline/analyse.js';
+import { classifyPages, type SelectedStatement } from '../src/pipeline/classify.js';
+import { matchRows } from '../src/pipeline/labels.js';
+import { buildStatementTable, describeColumns, parseFigure, printedYearEnd, type StatementRow } from '../src/pipeline/normalize.js';
+import type { PageTable, PageTables } from '../src/pipeline/tables.js';
+import { readSides, type Word } from '../src/pipeline/words-grid.js';
+
+const row = (label: string, cells: string[], headings: string[] = []): StatementRow => ({ id: `${label}|${cells[0]}`, page: 1, label, cells, values: cells.map(parseFigure), note: null, headings, ocr: false });
+const items = (kind: 'income' | 'balance' | 'cash_flow', rows: StatementRow[]) => Object.fromEntries(matchRows(kind, rows).matches.map((match) => [match.items.join('+'), match.row.values[0]]));
+
+describe('a cash flow captioned by dates and without "net"', () => {
+  const flow = (operating: StatementRow[]) => [
+    ...operating,
+    row('Capital expenditure', ['(300)'], ['CASH FLOWS FROM INVESTING ACTIVITIES']),
+    row('Cash used in investing activities', ['(300)']),
+    row('Dividend paid', ['(50)'], ['CASH FLOWS FROM FINANCING ACTIVITIES']),
+    row('INCREASE IN CASH AND CASH EQUIVALENTS', ['250']),
+    row('CASH AND CASH EQUIVALENTS AT JULY 01,', ['1,000']),
+    row('EFFECT OF EXCHANGE RATE CHANGES', ['(20)']),
+    row('CASH AND CASH EQUIVALENTS AT SEP 30,', ['1,230']),
+  ];
+
+  it('reads opening, closing, exchange and section totals', () => {
+    const rows = flow([row('Receipts from customers', ['600'], ['CASH FLOWS FROM OPERATING ACTIVITIES']), row('Cash provided by operating activities', ['600'])]);
+    expect(items('cash_flow', rows)).toMatchObject({ cash_from_operations: 600, cash_from_investing: -300, net_change_in_cash: 250, cash_at_beginning: 1000, fx_adjustments: -20, cash_at_end: 1230 });
+  });
+
+  it('does not take the cash generated before tax and finance cost for the section total', () => {
+    const rows = flow([row('Cash generated from operating activities', ['700'], ['CASH FLOWS FROM OPERATING ACTIVITIES']), row('Income tax paid', ['(100)'])]);
+    expect(items('cash_flow', rows)).not.toHaveProperty('cash_from_operations');
+  });
+});
+
+describe('totals and lines a caption alone misleads about', () => {
+  it('finds uncaptioned total assets under "FIXED ASSETS" and "CURRENT ASSETS"', () => {
+    const rows = [
+      row('Share capital', ['400'], ['SHARE CAPITAL AND RESERVES']), row('Trade and other payables', ['200'], ['CURRENT LIABILITIES']), row('', ['600']),
+      row('Property, plant and equipment', ['250'], ['FIXED ASSETS']), row('LONG TERM LOANS AND ADVANCES', ['50']),
+      row('Trade debts', ['300'], ['CURRENT ASSETS']), row('', ['600']),
+    ];
+    expect(items('balance', rows).total_assets).toBe(600);
+  });
+
+  it('reads "Operating income" as profit only below the lines it is struck from', () => {
+    expect(items('income', [row('Operating income', ['900']), row('Administrative expenses', ['(300)'])])).not.toHaveProperty('operating_profit');
+    expect(items('income', [row('Revenue', ['900']), row('Operating income', ['600'])]).operating_profit).toBe(600);
+  });
+});
+
+describe('dates the table model leaves out', () => {
+  const table: PageTable = {
+    bbox: [50, 130, 540, 600], rows: 5, cols: 3,
+    cells: [['', '2026', '2025'], ['Plant', '1,000', '900'], ['Stock', '2,000', '1,800'], ['Trade debts', '3,000', '2,700'], ['Total assets', '6,000', '5,400']]
+      .flatMap((cells, r) => cells.map((text, col) => ({ row: r, col, rowSpan: 1, colSpan: 1, text, columnHeader: r === 0, rowHeader: false, rowSection: false }))),
+  };
+  const page: PageTables = { pageNumber: 1, method: 'docling-pdf', width: 595, height: 842, texts: [], tables: [table] };
+  const statement: SelectedStatement = { statementType: 'balance_sheet', basis: 'unknown', pages: [1] };
+  const dates = (text: string, fiscalYearEnd: string | null = null) => buildStatementTable(statement, [page], { periodEnded: '2026', fiscalYearEnd }, () => text).columns.map((column) => column.periodEnd);
+  const body = 'Plant   1,000   1,900';
+
+  it("takes the dating line from the page's text (C20)", () => {
+    expect(dates(`STATEMENT OF FINANCIAL POSITION\nAS AT JUNE 30, 2026\n   2026   2025\n${body}`)).toEqual(['2026-06-30', '2025-06-30']);
+    expect(dates(`AS AT JUNE 30, 2026\nAS AT DECEMBER 31, 2026\n${body}`)).toEqual([null, null]);
+    expect(dates(`${body}\nAS AT JUNE 30, 2026`)).toEqual([null, null]);
+  });
+
+  it('takes the year-end the report prints throughout, and none that is contested (C21)', () => {
+    const notes = (day: string, count: number) => Array.from({ length: count }, () => `NOTES FOR THE YEAR ENDED ${day}, 2026`);
+    expect(printedYearEnd([...notes('JUNE 30', 20), ...notes('DECEMBER 31', 1)], '2026')).toBe('-06-30');
+    expect(printedYearEnd([...notes('JUNE 30', 6), ...notes('DECEMBER 31', 4)], '2026')).toBeNull();
+    expect(printedYearEnd(notes('JUNE 30', 20), '2025')).toBeNull();
+    expect(dates(body, '-06-30')).toEqual(['2026-06-30', '2025-06-30']);
+  });
+
+  it('reads "Sep-2026" as a month and its year', () => {
+    expect(describeColumns(['Sep-2026', 'June-2026'], 'BALANCE SHEET AS AT SEPTEMBER 30, 2026', 'balance', { periodEnded: '2026-09-30' }).map((column) => column.periodEnd)).toEqual(['2026-09-30', '2026-06-30']);
+  });
+});
+
+describe('a caption printed a line above its figures (R13)', () => {
+  const cells = [['ASSETS', '', ''], ['Trade debts', '100', '90'], ['Advance income tax', '', ''], ['', '30', '20'], ['Total assets', '130', '110']];
+  const page: PageTables = { pageNumber: 1, method: 'pdf-words', width: 595, height: 842, texts: [], tables: [{ bbox: [0, 0, 500, 500], rows: 5, cols: 3, cells: cells.flatMap((line, r) => line.map((text, col) => ({ row: r, col, rowSpan: 1, colSpan: 1, text, columnHeader: false, rowHeader: false, rowSection: false }))) }] };
+  const labels = (text: string) => buildStatementTable({ statementType: 'balance_sheet', basis: 'unknown', pages: [1] }, [page], { periodEnded: '2026' }, () => text).rows.map((item) => item.label);
+
+  it('names the figures below a bare caption', () => {
+    expect(labels('Deferred grant   Advance income tax\n      30     20')).toContain('Advance income tax');
+  });
+
+  it('leaves a total alone when the line above has figures of its own the grid lost', () => {
+    expect(labels('Advance income tax    7,077   9,050\n      30     20')).not.toContain('Advance income tax');
+  });
+});
+
+describe('a balance sheet whose two sides stand close together (T4)', () => {
+  const at = (text: string, x: number, y: number, right = false): Word[] => {
+    const width = text.length * 4;
+    let left = right ? x - width : x;
+    return text.split(' ').map((part) => {
+      const word = { text: part, xMin: left, xMax: left + part.length * 4, yMin: y - 7, yMax: y };
+      left = word.xMax + 2;
+      return word;
+    });
+  };
+  const side = (captions: string[], x: number, columns: [number, number], first: number) =>
+    captions.flatMap((caption, index) => [...at(caption, x, 100 + index * 12), ...(index === 0 ? [] : [...at(`${first + index},111`, columns[0], 100 + index * 12, true), ...at(`${first + index},222`, columns[1], 100 + index * 12, true)])]);
+
+  it('is cut where the second side begins its captions', () => {
+    const claims = ['EQUITY AND LIABILITIES', 'Share capital', 'Reserves', 'Long term loans', 'Deferred grant', 'Trade payables', 'Accrued markup', 'Total liabilities'];
+    const assets = ['ASSETS', 'Plant', 'Deposits', 'Stores', 'Stock', 'Debtors', 'Cash', 'Total assets'];
+    const words = [...side(claims, 40, [230, 290], 500), ...side(assets, 298, [480, 540], 700)];
+    const found = readSides({ width: 595, height: 842, words }, (table) => table.rows >= 6)!;
+    expect(found.tables.map((table) => table.cells.find((cell) => cell.text.startsWith('Total'))?.text)).toEqual(['Total assets', 'Total liabilities']);
+    expect(found.tables[0]!.cells.map((cell) => cell.text)).toContain('701,111');
+  });
+});
+
+describe("a cash flow's last lines overleaf", () => {
+  const page = (pageNumber: number, text: string): PageAnalysis => ({ pageNumber, kind: 'native', text, overlay: '', textSource: 'pdftotext', chars: text.length, imageCoverage: 0, width: 612, height: 792 });
+  const flow = ['STATEMENT OF CASH FLOWS', 'For the year ended June 30, 2026', 'CASH FLOWS FROM OPERATING ACTIVITIES', ...['Profit before taxation', 'Depreciation', 'Trade debts', 'Income tax paid', 'Net cash generated from operating activities', 'Net cash used in investing activities', 'Dividend paid'].map((caption, i) => `${caption.padEnd(50)}${i + 1},111     ${i + 1},222`)].join('\n');
+  const pagesOf = (next: string) => classifyPages({ pageCount: 2, ms: 0, pages: [page(1, flow), page(2, next)] }).statements.find((item) => item.statementType === 'cash_flow')?.pages;
+
+  it('are read with it, however few', () => {
+    expect(pagesOf('                 2026      2025\nNet increase in cash and cash equivalents     4,111    3,222\nCash and cash equivalents at the end of the year    9,111    5,222')).toEqual([1, 2]);
+    expect(pagesOf('                 2026      2025\nNumber of employees     4,111    3,222\nAverage number of employees    9,111    5,222')).toEqual([1]);
+  });
+});

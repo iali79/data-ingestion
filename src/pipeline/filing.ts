@@ -6,11 +6,11 @@ import { analysePdf, ocrWholePages, readDrawnStatements, readUnreadablePages, ty
 import { classifyPages, type Classification, type SelectedStatement } from './classify.js';
 import { applyPageHints, applyUnitHint, readHints } from './hints.js';
 import { matchRows, normalizeLabel } from './labels.js';
-import { buildStatementTable, type StatementTable } from './normalize.js';
+import { buildStatementTable, printedYearEnd, type StatementTable } from './normalize.js';
 import { readNotes } from './notes.js';
 import { readFiscalYearEnd, readTaskPeriod } from './period.js';
 import { subsetPages } from './subset.js';
-import { extractTables, type PageTables, type TableExtraction } from './tables.js';
+import { extractTables, wordReadings, type PageTables, type TableExtraction } from './tables.js';
 import { applyChecks, confirmTotals, valuesFromMatches, type Drop } from './validate.js';
 import { buildConstraints, ratioProblems } from './constraints.js';
 import { cellKey, cellValue, residual, type CellRef, type Correction, type Reading } from './constraint-types.js';
@@ -131,6 +131,12 @@ export async function extractFilingFinancials(
   };
   let current = await time('verify', () => read(classification, tables.pages));
 
+  await time('word-readings', async () => {
+    const again = await readFromWords(classification.statements, tables.pages, current, (pages) => read(classification, pages), workDir);
+    current = again.current;
+    tables = { ...tables, pages: again.pages };
+  });
+
   // P10: a statement that delivered nothing is read again from the next page that passed the same checks
   // (at most MAX_ALTERNATES per statement), and the new reading is kept only if its arithmetic closes and
   // nothing delivered before is lost.
@@ -232,7 +238,7 @@ export function buildStatements(
   const ordered = [...statements].sort((a, b) => Number(b.statementType === 'balance_sheet') - Number(a.statementType === 'balance_sheet'));
   // The task's year-end hint (rule C13) stands in only where the balance sheet cannot give one; a
   // printed year-end that disagrees with it wins, as it always did, and says so.
-  const hinted = filing.fiscalYearEnd ?? null;
+  const hinted = filing.fiscalYearEnd ?? (annualPeriod(filing) ? printedYearEnd(analysis?.pages.map((page) => page.text) ?? [], filing.periodEnded) : null);
   let yearEndMonthDay: string | null = ordered.some((statement) => statement.statementType === 'balance_sheet') ? null : hinted;
   const out: StatementTable[] = [];
   for (const statement of ordered) {
@@ -337,6 +343,32 @@ export async function verifyStatements(tables: StatementTable[], drops: Drop[], 
 /** Reported figures of one statement and basis. */
 function deliveredFigures(values: ReportedValue[], statement: Pick<SelectedStatement, 'statementType' | 'basis'>): number {
   return values.filter((value) => value.statement === KIND[statement.statementType] && value.basis === statement.basis).length;
+}
+
+/**
+ * Rule T5: a statement that delivered nothing from its native pages is read again from their word boxes
+ * (wordReadings), kept on P10's terms: its arithmetic closes and nothing delivered before is lost.
+ */
+export async function readFromWords<Reading extends { proved: ProofResult }>(
+  statements: SelectedStatement[],
+  pages: PageTables[],
+  current: Reading,
+  read: (pages: PageTables[]) => Promise<Reading>,
+  dir: string,
+): Promise<{ current: Reading; pages: PageTables[] }> {
+  for (const statement of statements) {
+    if (deliveredFigures(current.proved.values, statement) > 0) continue;
+    const own = pages.filter((page) => statement.pages.includes(page.pageNumber));
+    const readings = await Promise.all(own.map((page) => wordReadings(page, path.join(dir, `native-${page.pageNumber}.pdf`))));
+    for (let attempt = 0; attempt < Math.max(0, ...readings.map((found) => found.length)); attempt++) {
+      const trialPages = pages.map((page) => readings[own.indexOf(page)]?.[attempt] ?? page);
+      const trial = await read(trialPages);
+      if (!improves(current.proved.values, trial.proved.values, statement)) continue;
+      [current, pages] = [trial, trialPages];
+      break;
+    }
+  }
+  return { current, pages };
 }
 
 /**

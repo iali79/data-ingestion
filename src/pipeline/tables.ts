@@ -103,6 +103,22 @@ export async function extractTables(subset: PageSubset, dir: string, statementPa
   return readUnusablePages(extraction, words);
 }
 
+/**
+ * Rule T5: other readings of a native page the table model did read, from its word boxes, for when the
+ * statement on it delivers no figure: its two sides apart, then the page whole. A grid can look usable
+ * and still have fused the halves of a balance sheet set side by side (CHBL, SNGP). `pagePdf` is the
+ * page on its own, as subset.ts cuts it.
+ */
+export async function wordReadings(page: PageTables, pagePdf: string): Promise<PageTables[]> {
+  if (page.method !== 'docling-pdf') return [];
+  const [found] = await runCommand('pdftotext', ['-bbox', pagePdf, '-']).then(({ stdout }) => parseBboxPages(stdout), () => []);
+  if (!found) return [];
+  const upright = uprightWords(found);
+  return [readSides(upright, statementTable), wordsGrid(upright)]
+    .filter((grid) => grid !== null && grid.tables.some(statementTable))
+    .map((grid) => ({ ...page, method: 'pdf-words' as const, width: upright.width, height: upright.height, texts: grid!.texts, tables: grid!.tables }));
+}
+
 const OCR_WORDS_TIMEOUT_MS = 120_000;
 /** The resolution subset.ts renders scanned pages at; the word boxes' pixels are points at this many per inch. */
 const SCAN_DPI = 300;

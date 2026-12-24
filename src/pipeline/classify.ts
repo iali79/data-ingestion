@@ -439,7 +439,9 @@ function continuesOnto(type: StatementType, page: PageAnalysis, next: PageAnalys
     // A balance sheet may print equity and liabilities first (OGDC): "Total liabilities" closes it
     // only once the assets side has been printed too.
     const closed = CLOSING[type].test(pageText) && (type !== 'balance_sheet' || ASSETS_SIDE.test(pageText));
-    return !closed && figureLines(nextText) >= MIN_FIGURE_LINES && ANCHORS[type].some((anchor) => anchor.test(nextText));
+    // A cash flow's last lines alone on the next page (ASHT: the net change and the closing cash).
+    const ending = type === 'cash_flow' && CLOSING[type].test(nextText) && figureLines(nextText) >= 2;
+    return !closed && (ending || figureLines(nextText) >= MIN_FIGURE_LINES) && ANCHORS[type].some((anchor) => anchor.test(nextText));
   }
   // Scanned: only the title strips are read so far. The next page continues the statement when
   // its strip already shows figures (a table from the top) and closing captions.

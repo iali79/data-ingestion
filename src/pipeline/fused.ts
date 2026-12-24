@@ -751,7 +751,7 @@ export function settleCaptions(rows: StatementRow[], layoutText: (page: number) 
   return [...changed];
 }
 
-const SECTION_HEADING = /^(?:(?:non[- ]*)?current )?(?:assets|liabilities)$|^equity$|^(?:equity|capital) and liabilities$|^(?:share )?capital and reserves$|^(?:capital|revenue) reserves?$|^contingenc(?:y|ies) and commitments?$/iu;
+export const SECTION_HEADING = /^(?:(?:non[- ]*)?current )?(?:assets|liabilities)$|^equity$|^(?:equity|capital) and liabilities$|^(?:share )?capital and reserves$|^(?:capital|revenue) reserves?$|^contingenc(?:y|ies) and commitments?$/iu;
 
 /** Takes the section headings printed alone just above or below the row's line out of its caption, when what is left is the printed caption. */
 function separateHeadings(row: StatementRow, next: StatementRow | undefined, printed: string, lines: Token[][], index: number): boolean {

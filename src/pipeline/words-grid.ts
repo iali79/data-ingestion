@@ -563,7 +563,7 @@ const SIDE_MIN_FIGURES = 12;
 /**
  * Rule T4: a page that sets two statements side by side (equity and liabilities | assets, whose
  * captions and figures `wordsGrid` refuses to join on one line) is cut at the widest empty vertical
- * band near its middle and each side read on its own. The band must run the whole height of the
+ * band near its middle, or else where the second side's captions begin, and each side read on its own. The band must run the whole height of the
  * text, but for a few words (a signature line or a footer) that cross it. The two tables come back assets first, as a balance
  * sheet reads top to bottom (R6); a page whose halves are not an assets side and an equity and
  * liabilities side, or where either half is not a table with two value columns, is not split.
@@ -589,8 +589,7 @@ export function readSides(page: WordsPage, isStatementTable: (table: PageTable) 
   }
   // Widest band first; the first whose two sides are an assets side and an equity and liabilities side wins.
   const wide = runs.filter((item) => item.to - item.from >= height * SIDE_GAP_HEIGHTS).sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 4);
-  for (const band of wide) {
-    const middle = (band.from + band.to) / 2;
+  for (const middle of [...wide.map((band) => (band.from + band.to) / 2), ...captionEdges(page, left, right)]) {
     const halves = [page.words.filter((word) => (word.xMin + word.xMax) / 2 < middle), page.words.filter((word) => (word.xMin + word.xMax) / 2 >= middle)];
     if (halves.some((words) => printedFigures({ ...page, words }) < SIDE_MIN_FIGURES)) continue;
     const grids = halves.map((words) => wordsGrid({ ...page, words }));
@@ -599,6 +598,21 @@ export function readSides(page: WordsPage, isStatementTable: (table: PageTable) 
     if (found) return { tables: found.flatMap((grid) => grid.tables.filter(isStatementTable)), texts: grids.flatMap((grid) => grid.texts) };
   }
   return null;
+}
+
+/** Lines that must begin a caption at one left edge for it to be the second side's margin. */
+const EDGE_MIN_LINES = 6;
+
+/**
+ * Where a second side's captions begin: left edges near the middle that many lines share, the most
+ * shared first. Finds the cut on a page whose sides stand too close for an empty band (CHBL).
+ */
+function captionEdges(page: WordsPage, left: number, right: number): number[] {
+  const starts = page.words.filter((word) => /^[A-Z][a-z(]|^[A-Z]{3}/u.test(word.text) && word.xMin > left + (right - left) * 0.3 && word.xMin < left + (right - left) * 0.7).map((word) => word.xMin);
+  const edges = new Map<number, number>();
+  for (const x of starts) edges.set(Math.round(x), starts.filter((other) => Math.abs(other - x) <= 1).length);
+  const shared = [...edges].filter(([, count]) => count >= EDGE_MIN_LINES).sort((a, b) => b[1] - a[1]);
+  return shared.filter(([x], index) => !shared.slice(0, index).some(([other]) => Math.abs(other - x) <= 2)).slice(0, 3).map(([x]) => x - 1.5);
 }
 
 /** The two sides' grids, the assets side first; null unless one is the assets and the other the equity and liabilities. */

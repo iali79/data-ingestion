@@ -54,6 +54,15 @@ const rule = (item: string, label: RegExp, extra: Omit<LabelRule, 'item' | 'labe
 
 /** "gain", "(loss) / gain", "gain / (loss)": filers bracket whichever way they do not expect. */
 const GAIN_LOSS = String.raw`\(?(?:gain|loss)\)?(?: ?\/ ?\(?(?:gain|loss)\)?)?`;
+/**
+ * "Cash and cash equivalents at July 01," opens a period and "... at September 30," closes one (POL): a
+ * period starts on a month's first day and ends on its last. A comparative's opening printed as the day
+ * before gives two closing lines, which rule R5 refuses.
+ */
+const cashOn = (day: string) => {
+  const month = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
+  return String.raw`^cash (?:and|&) cash equivalents? (?:as )?(?:at|on) (?:${month} ${day}|${day} ${month}),?(?: 20\d{2})?$`;
+};
 const CASH_HELD = 'cash (?:and|&) (?:cash equivalents?|bank balances)';
 
 /**
@@ -63,6 +72,10 @@ const CASH_HELD = 'cash (?:and|&) (?:cash equivalents?|bank balances)';
  */
 const FLOW_VERB = String.raw`\(?(?:generated|used in|from|inflow from|outflow from)\)?(?: from)?`;
 const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp => new RegExp(String.raw`^(?:net|total) cash (?:flows? )?${FLOW_VERB}(?: ?/ ?${FLOW_VERB})? ${section} activities$`, 'u');
+
+/** A section's total printed without "net" ("Cash provided by operating activities"): only where it closes the section (closingTotals). */
+const PLAIN_SECTION_TOTAL = /^cash (?:flows? )?(?:provided|generated|used|from|\(?used)\)?.* (operating|investing|financing) activities$/u;
+const NET_CHANGE = /^net cash (?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)+ ?(?:from )?all activities$|^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:i\p{L}{1,4}crease|decrease)\)?)?|change) in cash (?:and|&) cash equivalents?(?: during the (?:year|period|quarter))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u;
 
 const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?`;
 
@@ -161,10 +174,10 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('debt_repaid', /^repayments? of (?:(?:principal portion(?: of)? )?long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)/u, { section: 'financing', not: /lease/u }),
     rule('debt_issued', /^(?:proceeds from |long[- ]term )?(?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?) (?:obtained|received|availed|drawn)$|^proceeds from (?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)$/u, { section: 'financing' }),
     rule('cash_from_financing', sectionTotal('financing')),
-    rule('net_change_in_cash', /^net cash (?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)+ ?(?:from )?all activities$|^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:i\p{L}{1,4}crease|decrease)\)?)?|change) in cash (?:and|&) cash equivalents?(?: during the (?:year|period|quarter))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u),
+    rule('net_change_in_cash', NET_CHANGE),
     rule('fx_adjustments', new RegExp(String.raw`^(?:net )?(?:foreign )?exchange (?:differences?|${GAIN_LOSS})(?: on (?:translating )?${CASH_HELD})?$|^e(?:ff|ﬀ)ects? of (?:foreign )?exchange rate changes|^e(?:ff|ﬀ)ects? of (?:movements?|changes?) in (?:foreign )?exchange rates?|^(?:currency|exchange) translation differences? on ${CASH_HELD}$|^exchange differences on translation of foreign operations$`, 'u'), { outside: true }),
-    rule('cash_at_beginning', /^cash (?:and|&) cash equivalents? at (?:the )?beginning(?: of the(?: (?:year|period|quarter))?)?$|^opening cash (?:and|&) cash equivalents?$/u),
-    rule('cash_at_end', /^cash (?:and|&) cash equivalents? at (?:the )?end(?: of the(?: (?:year|period|quarter))?)?$|^closing cash (?:and|&) cash equivalents?$/u),
+    rule('cash_at_beginning', new RegExp(String.raw`^cash (?:and|&) cash equivalents? at (?:the )?beginning(?: of the(?: (?:year|period|quarter))?)?$|^opening cash (?:and|&) cash equivalents?$|${cashOn('0?1(?:st)?')}`, 'u')),
+    rule('cash_at_end', new RegExp(String.raw`^cash (?:and|&) cash equivalents? at (?:the )?end(?: of the(?: (?:year|period|quarter))?)?$|^closing cash (?:and|&) cash equivalents?$|${cashOn('(?:28|29|30|31)(?:st|th)?')}`, 'u')),
   ],
 };
 
@@ -230,7 +243,9 @@ export function placeRows(rows: StatementRow[]): Map<string, Placement> {
       // A side can also open under its own word alone: an insurer prints no "equity and liabilities"
       // heading, and a balance sheet may print its claims first.
       if (/^(?:non[- ]?current |current )?lia[bh]\w+$|^represented by\b/u.test(heading)) side = 'claims';
-      else if (/^(?:(?:non[- ]?current |current |property (?:and|&) )?assets)$/u.test(heading)) side = 'assets';
+      else if (/^(?:(?:non[- ]?current |current |fixed |property (?:and|&) )?assets)$/u.test(heading)) side = 'assets';
+      // "FIXED ASSETS" over the first of the non-current lines (POL) is no heading for them all.
+      if (heading === 'fixed assets' && under !== 'non_current_assets') under = undefined;
       if (/operating activities/u.test(heading)) section = 'operating';
       if (/investing activities/u.test(heading)) section = 'investing';
       if (/financing activities/u.test(heading)) section = 'financing';
@@ -238,8 +253,9 @@ export function placeRows(rows: StatementRow[]): Map<string, Placement> {
     const label = normalizeLabel(row.label);
     if (hasClaims && claims.test(label)) side = 'claims';
     placed.set(row.id, { ...(side ? { side } : {}), ...(section ? { section } : {}), ...(under ? { under } : {}) });
-    // A section total closes its section: "Net cash ... operating activities" is the last row of it.
-    if (/^net cash .* activities$/u.test(label)) section = undefined;
+    // A section total closes its section: "Net cash ... operating activities" is the last row of it. The
+    // net change closes the last one, which can hold a single line and no total (POL's dividend).
+    if (/^net cash .* activities$/u.test(label) || NET_CHANGE.test(label)) section = undefined;
   }
   return placed;
 }
@@ -278,12 +294,18 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
         (!candidate.under || !heading || candidate.under === heading) &&
         (!candidate.outside || !where.section),
     );
-    if (!found) {
+    // On the first line of a modaraba's or a fund manager's statement (FPRM) it is what came in, before any cost.
+    const topLine = kind === 'income' && label === 'operating income' && !rows.slice(0, index).some((above) => above.values.some((value) => value !== null));
+    if (!found || topLine) {
       unmatched.push(row);
       continue;
     }
     const items = found.item === 'eps_basic' ? epsItems(label) : [found.item];
     matches.push({ row, items, rule: `label "${label}"` });
+  }
+  if (kind === 'cash_flow') for (const match of closingTotals(rows, matches)) {
+    matches.push(match);
+    unmatched.splice(unmatched.indexOf(match.row), 1);
   }
   const earlier = kind === 'income' ? earlierStages(matches) : [];
   return { matches: matches.filter((match) => !earlier.includes(match)), unmatched: [...unmatched, ...earlier.map((match) => match.row)] };
@@ -328,6 +350,22 @@ export function isAuthorisedCapital(row: Pick<StatementRow, 'label' | 'headings'
   return /\bauthori[sz]ed\b/u.test(row.headings.map(normalizeLabel).findLast((heading) => /\b(?:authori[sz]ed|issued|paid)\b/u.test(heading)) ?? '');
 }
 
+/**
+ * R12: a section whose total is captioned without "net" (POL: "Cash provided by operating activities").
+ * The caption alone does not tell it from "Cash generated from operating activities" above the tax and
+ * finance cost paid, so it is the total only as the section's last row, where no other row is.
+ */
+function closingTotals(rows: StatementRow[], matches: Match[]): Match[] {
+  const taken = new Set(matches.flatMap((match) => match.items));
+  return rows.flatMap((row, index) => {
+    const section = PLAIN_SECTION_TOTAL.exec(normalizeLabel(row.label))?.[1];
+    const next = rows[index + 1];
+    if (!section || taken.has(`cash_from_${section === 'operating' ? 'operations' : section}`) || matches.some((match) => match.row === row)) return [];
+    const closes = next && (next.headings.some((heading) => /(?:operating|investing|financing) activities/u.test(normalizeLabel(heading))) || NET_CHANGE.test(normalizeLabel(next.label)));
+    return closes ? [{ row, items: [`cash_from_${section === 'operating' ? 'operations' : section}`], rule: `the ${section} section's last row` }] : [];
+  });
+}
+
 function addsUpUnder(rows: StatementRow[], index: number, under: string, placed: Map<string, Placement>): boolean {
   return addsUp(rows[index]!, rows.slice(0, index).filter((item) => placed.get(item.id)?.under === under && normalizeLabel(item.label) && !isAuthorisedCapital(item)));
 }
@@ -336,14 +374,15 @@ const SUBTOTAL_OF_ASSETS = /^total (?:non[- ]?)?current assets$/u;
 
 /**
  * JDWS prints its grand totals with no caption: the line is total assets when it adds up every
- * captioned line of an assets side that has both its headings and no captioned total of its own.
+ * captioned line of an assets side that has current assets, lines before them (under "NON-CURRENT
+ * ASSETS" or no such heading, POL) and no captioned total of its own.
  * Of two such lines (assets held for sale printed between them) the last is the total.
  */
 function closesAssets(rows: StatementRow[], index: number, placed: Map<string, Placement>): boolean {
   if (placed.get(rows[index]!.id)?.side !== 'assets' || rows.some((row) => /^total assets$/u.test(normalizeLabel(row.label)))) return false;
   const lines = rows.slice(0, index).filter((row) => placed.get(row.id)?.side === 'assets' && normalizeLabel(row.label) && !SUBTOTAL_OF_ASSETS.test(normalizeLabel(row.label)));
   const headings = new Set(lines.map((row) => placed.get(row.id)?.under));
-  if (!headings.has('current_assets') || !headings.has('non_current_assets') || !addsUp(rows[index]!, lines)) return false;
+  if (!headings.has('current_assets') || headings.size < 2 || !addsUp(rows[index]!, lines)) return false;
   return !rows.slice(index + 1).some((row, offset) => !normalizeLabel(row.label) && closesAssets(rows, index + 1 + offset, placed));
 }
 

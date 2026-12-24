@@ -5,7 +5,7 @@ import { monthsSince } from '../financials/conventions.js';
 import { linesAboveFigures, printedUnit, unitFromShareCapital } from './units.js';
 import type { SelectedStatement } from './classify.js';
 import type { PageTable, PageTables } from './tables.js';
-import { rebuildFromText, settleCaptions, settlePrintedLines } from './fused.js';
+import { rebuildFromText, SECTION_HEADING, settleCaptions, settlePrintedLines } from './fused.js';
 import { placeRows } from './labels.js';
 
 /**
@@ -146,9 +146,9 @@ const DAY_RANGE = new RegExp(
   `\\b${MONTH_NAME}\\s*(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?\\s*(?:,?\\s*(?:19|20)\\d{2})?\\s*(?:-|–|—|\\bto\\b)\\s*(?:(\\d{1,2})(?:st|nd|rd|th)?\\s*,?\\s*${MONTH_NAME}|${MONTH_NAME}(?:\\s*(\\d{1,2})(?!\\d))?)(?![a-z])`,
   'iu',
 );
-/** A month and year with no day: "September 2024", "Sep, 2024", "Dec 2023". */
-const MONTH_YEAR = new RegExp(`\\b${MONTH_NAME}\\s*,?\\s*(?:19|20)\\d{2}(?![\\d,])`, 'iu');
-const MONTH_BEFORE_YEAR = new RegExp(`\\b${MONTH_NAME}(?=\\s*,?\\s*(?:19|20)\\d{2}(?![\\d,]))`, 'iu');
+/** A month and year with no day: "September 2024", "Sep, 2024", "Sep-2026". */
+const MONTH_YEAR = new RegExp(`\\b${MONTH_NAME}\\s*[,-]?\\s*(?:19|20)\\d{2}(?![\\d,])`, 'iu');
+const MONTH_BEFORE_YEAR = new RegExp(`\\b${MONTH_NAME}(?=\\s*[,-]?\\s*(?:19|20)\\d{2}(?![\\d,]))`, 'iu');
 /** "Period ended": the year to date, with no length of its own (C12). */
 const PERIOD_ENDED = /\bperiod\s+ended\b/iu;
 const PERIOD_PHRASE = /\b(three|3)[-\s]months?\b|\bquarter\b|\b(six|6)[-\s]months?\b|\bhalf[-\s]?year|\b(nine|9)[-\s]months?\b|\b(twelve|12)[-\s]months?\b|\byear\s+ended\b/iu;
@@ -287,6 +287,8 @@ export function buildStatementTable(
     }
   }
 
+  for (const row of rows) if (pages.find((page) => page.pageNumber === row.page)?.method === 'pdf-words') captionFromAbove(row, layoutText(row.page) ?? '');
+
   // R4c first: where the text layer settles a fused row, R4b and R4 have nothing to guess.
   const fromText = rebuildFromText(rows, layoutText);
   rows.splice(0, rows.length, ...fromText.rows);
@@ -305,6 +307,7 @@ export function buildStatementTable(
   if (settled.length > 0) problems.push(`${settled.length} row(s) given the caption printed on their line (R10): ${settled.map((row) => row.label || '(no caption)').join('; ').slice(0, 200)}`);
   problems.push(...settleSlippedTotals(statement.statementType, rows));
   if (titleExtra.length > 0) title = `${title} ${titleExtra.join(' ')}`.trim();
+  if (!monthDay(expandShortDates(title))) title = `${title} ${printedDatingLine(statement, layoutText) ?? ''}`.trim();
   // The unit ("Rupees in '000") is printed in the header, the title block, or a body cell of the
   // first row, depending on how the table was drawn.
   const cellTexts = grids.flatMap(({ grid }) => Array.from({ length: Math.min(grid.rows, 4) }, (_, r) => Array.from({ length: grid.cols }, (_, c) => grid.cell(r, c))).flat());
@@ -319,6 +322,22 @@ export function buildStatementTable(
   const unitScale = proven ?? printed;
   const columns = describeColumns(headerTexts, title, kind, filing);
   return { ...base, title, unitScale: unitScale ?? 1, unitPrinted: unitScale !== null, columns, rows };
+}
+
+/**
+ * Rule R13: figures printed a little below their caption ("Advance income tax" over 13,439,242, SNGP)
+ * read as a heading and an uncaptioned total. A total never stands right under a heading, so the line
+ * above is its caption, unless that line is a section's heading: grand totals do follow "CONTINGENCIES
+ * AND COMMITMENTS". The text layer must print that line without a figure: figures the grid could not
+ * place also leave a caption bare, and the total under it is not theirs.
+ */
+function captionFromAbove(row: StatementRow, layout: string): void {
+  const above = row.headings.at(-1);
+  if (row.label || !above || SECTION_HEADING.test(above.trim()) || /activities|contingenc|represented|adjustments|changes in|:$/iu.test(above)) return;
+  const printed = layout.split('\n').map((line) => line.trim().split(/\s{2,}/u)).filter((cells) => cells.includes(above));
+  if (printed.length !== 1 || /^[\d(-]/u.test(printed[0]![printed[0]!.indexOf(above) + 1] ?? '')) return;
+  row.label = above;
+  row.headings = row.headings.slice(0, -1);
 }
 
 /**
@@ -446,6 +465,19 @@ function titleAbove(statement: SelectedStatement, pages: PageTables[], pieces: A
     .slice(-6)
     .map((text) => text.text)
     .join(' ');
+}
+
+/**
+ * Rule C20: a title the table model returned without its dating line ("AS AT JUNE 30, 2026" left out of
+ * the page's texts) takes it from the text layer: the lines above the first figures, in the statement's
+ * own half of a spread. Only when they date the statement one way.
+ */
+function printedDatingLine(statement: SelectedStatement, layoutText: (page: number) => string | null): string | null {
+  const [from, to] = statement.columns ?? [0, Number.POSITIVE_INFINITY];
+  const found = linesAboveFigures(layoutText(statement.pages[0]!) ?? '')
+    .map((line) => clean(line.slice(from, to)))
+    .filter((line) => DATING_LINE.test(expandShortDates(line)) && monthDay(expandShortDates(line)));
+  return new Set(found.map((line) => monthDay(expandShortDates(line)))).size === 1 ? found[0]! : null;
 }
 
 /**
@@ -808,7 +840,7 @@ export function describeColumns(
       monthDay(dating) ??
       (year ? monthYearDate(dating, year, titleDate) : null) ??
       titleDate ??
-      (annualFiling ? filing.yearEndMonthDay ?? null : null);
+      (annualFiling ? filing.yearEndMonthDay ?? filing.fiscalYearEnd ?? null : null);
     const phrases = headerLengths(header);
     const sinceYearEnd = date && filing.yearEndMonthDay ? monthsSince(filing.yearEndMonthDay, date) : null;
     // C9: a header naming two lengths ("Year Ended Quarter": Docling merged the "Half Year Ended"
@@ -964,6 +996,26 @@ function monthYearDate(header: string, year: string, titleDate: string | null): 
 function fromTitleOrYearEnd(title: number | null, sinceYearEnd: number | null): number | null {
   if (title !== null && sinceYearEnd !== null && title !== sinceYearEnd) return null;
   return title ?? sinceYearEnd;
+}
+
+const YEAR_END_LINE = /\b(?:years?\s+ended|as\s+(?:at|on|of))\b(.{0,40})/giu;
+const MIN_YEAR_END_PRINTS = 5;
+
+/**
+ * C21: the financial year-end an annual report prints throughout ("for the year ended June 30, 2026" on
+ * every page of notes), for a balance sheet headed with years alone (DGKC). Only dates of the report's
+ * own year count, and nine in ten of them must agree: a report also names its subsidiaries' year-ends.
+ */
+export function printedYearEnd(texts: string[], year: string | null): string | null {
+  const counts = new Map<string, number>();
+  for (const match of texts.join('\n').matchAll(YEAR_END_LINE)) {
+    const date = expandShortDates(match[1]!);
+    const day = monthDay(date);
+    if (year && day && YEAR.exec(date)?.[0] === year) counts.set(day, (counts.get(day) ?? 0) + 1);
+  }
+  const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  const [day, count] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+  return count >= MIN_YEAR_END_PRINTS && count >= total * 0.9 ? day : null;
 }
 
 /** The last day of a month as the column rules write a date, "-06-30". */

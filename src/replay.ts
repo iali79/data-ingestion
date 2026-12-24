@@ -8,13 +8,13 @@ import { runCommand } from './extraction.js';
 import type { DocumentAnalysis, PageAnalysis } from './pipeline/analyse.js';
 import { classifyPages, type Classification } from './pipeline/classify.js';
 import type { Unproven } from './pipeline/proof.js';
-import { buildStatements, proveStatements, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
+import { buildStatements, proveStatements, readFromWords, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
 import type { Correction } from './pipeline/constraint-types.js';
 import { rereadCells } from './pipeline/reread.js';
 import { normalizeLabel } from './pipeline/labels.js';
 import type { StatementRow, StatementTable } from './pipeline/normalize.js';
 import { readNotes } from './pipeline/notes.js';
-import type { TableExtraction } from './pipeline/tables.js';
+import type { PageTables, TableExtraction } from './pipeline/tables.js';
 import { confirmTotals, TOTAL_LABEL, totalRuns, type Drop } from './pipeline/validate.js';
 import { countFigures, scorePeriods, type AnswerKey, type Score } from './score.js';
 
@@ -359,33 +359,39 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
   const saved = await readJson<Classification>(path.join(dir, 'classification.json'));
   const classification = options.reclassify ? ((await reclassified(dir, savedAnalysis)) ?? saved) : saved;
   const grids = await readJson<TableExtraction>(path.join(dir, 'tables.json'));
-  const pages = grids?.pages ?? [];
-  let tables: StatementTable[];
+  let pages = grids?.pages ?? [];
+  const period = { periodEnded: options.periodEnded ?? null };
+  let tables: (pages: PageTables[]) => StatementTable[];
   if (options.rebuild) {
     if (!classification || !grids || !options.periodEnded) return null;
-    tables = buildStatements(classification.statements, pages, { periodEnded: options.periodEnded }, analysis);
+    tables = (from) => buildStatements(classification.statements, from, period, analysis);
   } else {
     const saved = await readJson<{ tables: StatementTable[] }>(path.join(dir, 'statements.json'));
     if (!saved || !Array.isArray(saved.tables)) return null;
-    tables = saved.tables.map(uniqueRowIds);
+    tables = () => saved.tables.map(uniqueRowIds);
   }
-  const drops: Drop[] = [];
   // The second reading offline: the text layer of native pages. Scanned pages would need
   // tesseract, which the replay does not run, so they get no second reading here.
   const reread: Rereader = async (suspect, cells) => {
     const native = cells.filter((cell) => analysis.pages[(suspect[cell.table]?.rows.find((row) => row.id === cell.row)?.page ?? 0) - 1]?.kind === 'native');
     return native.length ? rereadCells(path.join(dir, 'source.pdf'), analysis, suspect, native, dir, { maxOcrPages: 0 }) : new Map();
   };
-  const verified = await verifyStatements(tables, drops, reread);
+  const read = async (from: PageTables[]) => {
+    const drops: Drop[] = [];
+    const verified = await verifyStatements(tables(from), drops, reread);
+    return { drops, verified, proved: proveStatements(classification, from, period, analysis, verified) };
+  };
+  let current = await read(pages);
+  if (options.rebuild && classification) ({ current, pages } = await readFromWords(classification.statements, pages, current, read, dir));
+  const { drops, verified, proved } = current;
   const { summaries, corrections, unresolved } = verified;
-  const proved = proveStatements(classification, pages, { periodEnded: options.periodEnded ?? null }, analysis, verified);
   const values = proved.values;
   const notes = classification ? readNotes(classification.notes, pages, analysis, verified.tables, values, drops) : [];
   const periods = buildPeriods([...values, ...notes], () => null, droppedItemKeys(drops));
   const diagnosis = diagnoseFiling({
     periods,
     analysis: savedAnalysis,
-    classification: classification ?? { pages: [], statements: tables },
+    classification: classification ?? { pages: [], statements: verified.tables },
     statements: summaries,
     drops,
   });
