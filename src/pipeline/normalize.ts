@@ -56,6 +56,8 @@ export interface StatementTable {
   unitPrinted: boolean;
   /** No unit is printed and no other statement settles it: read as rupees, and not published (rule U5). */
   unitAssumed?: boolean;
+  /** The heading prints thousands over figures in rupees (rule U8), so the filing's other headings are not believed either. */
+  unitOverruled?: boolean;
   columns: StatementColumn[];
   rows: StatementRow[];
   problems: string[];

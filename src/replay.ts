@@ -361,7 +361,7 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
   const classification = options.reclassify ? ((await reclassified(dir, savedAnalysis)) ?? saved) : saved;
   const grids = await readJson<TableExtraction>(path.join(dir, 'tables.json'));
   let pages = grids?.pages ?? [];
-  const period = { periodEnded: options.periodEnded ?? null };
+  const period = { periodEnded: options.periodEnded ?? null, listedShares: options.listedShares ?? null };
   let tables: (pages: PageTables[]) => StatementTable[];
   if (options.rebuild) {
     if (!classification || !grids || !options.periodEnded) return null;

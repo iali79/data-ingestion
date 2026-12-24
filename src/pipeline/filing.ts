@@ -85,12 +85,13 @@ export async function extractFilingFinancials(
 
   // An impossible task period is set aside, not repaired (rule C14); the year-end hint is optional (C13).
   const taskPeriod = readTaskPeriod(filing.periodEnded, today);
+  const listedShares = readListedShares(filing.listedShares);
   const columnsFiling = {
     periodEnded: taskPeriod.periodEnded,
     annual: taskPeriod.periodEnded === null ? filing.reportType === 'annual' : undefined,
     fiscalYearEnd: readFiscalYearEnd(filing.fiscalYearEnd),
+    listedShares,
   };
-  const listedShares = readListedShares(filing.listedShares);
   const analysis = await time('analyse', () => analysePdf(pdf));
   // A reviewer's hints for this filing, if well-formed for this document (rule H0).
   const hints = readHints(filing.hints, analysis.pageCount);
@@ -215,6 +216,7 @@ export function readProofTables(
   return (classification.proofs ?? []).map((proof) => {
     const table = buildStatementTable({ statementType: 'income_statement', basis: proof.basis, pages: proof.pages, signals: proof.signals }, pages, { periodEnded: filing.periodEnded, annual: filing.annual, yearEndMonthDay: filing.fiscalYearEnd ?? null }, layoutText(analysis));
     if (unitHint) table.unitScale = unitHint;
+    else if (statements.some((statement) => statement.unitOverruled) && table.unitScale === 1_000) table.unitScale = 1;
     else if (!table.unitPrinted && printed.size === 1) table.unitScale = [...printed][0]!;
     return { type: proof.type, basis: proof.basis, signals: proof.signals, table };
   });
@@ -234,7 +236,7 @@ export function readProofTables(
 export function buildStatements(
   statements: SelectedStatement[],
   pages: PageTables[],
-  filing: { periodEnded: string | null; annual?: boolean; fiscalYearEnd?: string | null },
+  filing: { periodEnded: string | null; annual?: boolean; fiscalYearEnd?: string | null; listedShares?: number | null },
   analysis: DocumentAnalysis | null,
 ): StatementTable[] {
   const ordered = [...statements].sort((a, b) => Number(b.statementType === 'balance_sheet') - Number(a.statementType === 'balance_sheet'));
@@ -255,7 +257,7 @@ export function buildStatements(
   }
   inheritUnits(out);
   const { values } = matchStatements(out, []);
-  settleUnits(out, values, sharedFigures(out, values));
+  settleUnits(out, values, sharedFigures(out, values), filing.listedShares);
   return out;
 }
 

@@ -312,8 +312,10 @@ function confirmEps(values: ReportedValue[], removed: Set<ReportedValue>, listed
       // E4: a share count known from outside the filing leaves one possible EPS, so the figure is
       // checked to its last digit however small it is.
       if (listedShares && Math.round(profit.value / listedShares * 100) === Math.round(eps.value * 100)) eps.checks = [...new Set([...(eps.checks ?? []), 'E4 profit over listed shares'])];
-      if (size < 0.1) continue;
-      readings.push({ eps, low: Math.abs(profit.value) / (size + 0.005), high: Math.abs(profit.value) / (size - 0.005) });
+      const high = Math.abs(profit.value) / (size - 0.005);
+      // A filing can print the profit again on the per-share line, which would "agree" at one share.
+      if (size < 0.1 || high < A_REAL_SHARE_COUNT) continue;
+      readings.push({ eps, low: Math.abs(profit.value) / (size + 0.005), high });
     }
     for (const statement of new Set(readings.map(({ eps }) => `${eps.basis}|${eps.cell?.table ?? ''}`))) {
       const group = readings.filter(({ eps }) => `${eps.basis}|${eps.cell?.table ?? ''}` === statement);
@@ -337,5 +339,7 @@ function isAnotherColumn(one: ReportedValue, other: ReportedValue): boolean {
 }
 
 const USUAL_PAR = 10;
+/** Far under any listed company's count, so only a per-share line that is not per share falls below it. */
+const A_REAL_SHARE_COUNT = 10_000;
 /** Below this the rounding of the EPS alone spans more than 2% of share counts, and a coincidence is likely. */
 const PRECISE_EPS = 0.5;

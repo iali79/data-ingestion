@@ -89,9 +89,11 @@ export interface SharedFigure {
 /**
  * Rules U6 and U7: a heading of plain "Rupees" over figures in thousands. The figures' own sizes
  * give it away: profit over earnings per share is a share count no listed company has (U6), and
- * two statements printing the same digits for one figure are in one unit (U7).
+ * two statements printing the same digits for one figure are in one unit (U7). Rule U8 is the
+ * reverse, a heading of thousands over figures in full rupees, which only the listed share count shows.
  */
-export function settleUnits(tables: StatementTable[], values: ReportedValue[], shared: SharedFigure[]): void {
+export function settleUnits(tables: StatementTable[], values: ReportedValue[], shared: SharedFigure[], listedShares: number | null = null): void {
+  if (listedShares) overruleThousands(tables, values, shared, listedShares);
   const inThousands = (index: number, why: string) => {
     const table = tables[index]!;
     table.problems.push(`the page prints x${table.unitScale}, but ${why}: read as x1000`);
@@ -111,6 +113,31 @@ export function settleUnits(tables: StatementTable[], values: ReportedValue[], s
       const [plain, scaled] = tables[pair[0]]!.unitScale === 1 ? pair : [pair[1], pair[0]];
       if (tables[plain]!.unitScale === 1 && tables[scaled]!.unitScale === 1_000) inThousands(plain, `it prints a figure of the ${tables[scaled]!.statementType.replace('_', ' ')} digit for digit (U7)`);
     }
+  }
+}
+
+/**
+ * Rule U8: the paid-up capital, read as printed and at Rs 10 a share, is the listed share count to
+ * the last share, so the balance sheet is in rupees whatever its heading says. The statements that
+ * print one of its figures digit for digit follow it.
+ */
+function overruleThousands(tables: StatementTable[], values: ReportedValue[], shared: SharedFigure[], listedShares: number): void {
+  const settled = new Set<number>();
+  for (const { key, value, cell } of values) {
+    if (key === 'share_capital' && cell && tables[cell.table]!.unitScale === 1_000 && Math.round(value / 1_000 / USUAL_PAR) === listedShares) settled.add(cell.table);
+  }
+  // Balance sheet to cash flow by the closing cash, cash flow to income statement by the profit.
+  for (let pass = 0; pass < 2 && settled.size > 0; pass++) {
+    for (const { tables: [one, other], printed } of shared) {
+      if (Math.abs(printed[0]) < TELLING_DIGITS || Math.abs(printed[0]) !== Math.abs(printed[1])) continue;
+      if (settled.has(one) && tables[other]!.unitScale === 1_000) settled.add(other);
+      if (settled.has(other) && tables[one]!.unitScale === 1_000) settled.add(one);
+    }
+  }
+  for (const index of settled) {
+    tables[index]!.problems.push('the page prints x1000, but the paid-up capital as printed is the listed share count: read as rupees (U8)');
+    tables[index]!.unitScale = 1;
+    tables[index]!.unitOverruled = true;
   }
 }
 

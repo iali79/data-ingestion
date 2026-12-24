@@ -85,14 +85,14 @@ describe('plain "Rupees" printed over figures in thousands (U6, U7)', () => {
     texts: [{ label: 'section_header', text: title, bbox: [50, 50, 500, 70] }, { label: 'text', text: unit, bbox: [400, 80, 500, 90] }],
     tables: [{ bbox: [50, 100, 550, 700], rows: lines.length + 1, cols: 3, cells: [['', '2025', '2024'], ...lines].flatMap((line, r) => line.map((text, c) => cell(r, c, text))) }],
   });
-  const read = (units: [string, string, string], capital: string, eps: string[]) => buildStatements(
+  const read = (units: [string, string, string], capital: string, eps: string[], listedShares?: number) => buildStatements(
     [{ statementType: 'balance_sheet', basis: 'unknown', pages: [1] }, { statementType: 'income_statement', basis: 'unknown', pages: [2] }, { statementType: 'cash_flow', basis: 'unknown', pages: [3] }],
     [
       page(1, 'STATEMENT OF FINANCIAL POSITION AS AT JUNE 30, 2025', units[0], [['Cash and bank balances', '2,629', '2,410'], ['Issued share capital', capital, capital]]),
       page(2, 'STATEMENT OF PROFIT OR LOSS FOR THE YEAR ENDED JUNE 30, 2025', units[1], [['Loss before taxation', '(7,987)', '(8,447)'], ['Loss after taxation', '(7,987)', '(8,447)'], ['Loss per share - basic and diluted', ...eps]]),
       page(3, 'STATEMENT OF CASH FLOWS FOR THE YEAR ENDED JUNE 30, 2025', units[2], [['Loss before taxation', '(7,987)', '(8,447)'], ['Cash and cash equivalents at the end of the year', '2,629', '2,410']]),
     ],
-    { periodEnded: '2025-06-30', annual: true }, null,
+    { periodEnded: '2025-06-30', annual: true, listedShares }, null,
   ).map((table) => [table.statementType, table.unitScale]);
 
   it('is read as thousands when the loss per share leaves fewer shares than any listed company has', () => {
@@ -101,6 +101,13 @@ describe('plain "Rupees" printed over figures in thousands (U6, U7)', () => {
 
   it('is left alone when the paid-up capital does not agree: the decimal point of the loss per share can be lost', () => {
     expect(read(['Rupees', 'Rupees', 'Rupees'], '87,750,000', ['(0.91)', '(0.96)'])).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
+  });
+
+  it('and the reverse: thousands printed over rupees, shown by the listed share count (U8)', () => {
+    const thousands: [string, string, string] = ["Rupees in '000", "Rupees in '000", "Rupees in '000"];
+    // 87,750,000 at Rs 10 a share is 8,775,000 shares.
+    expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], 8_775_000)).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
+    expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], 8_775_001)).toEqual([['balance_sheet', 1_000], ['income_statement', 1_000], ['cash_flow', 1_000]]);
   });
 
   it('follows the statement that prints the same figures in thousands', () => {

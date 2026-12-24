@@ -898,6 +898,8 @@ describe('validation', () => {
     // E2: 1,000,000 of paid-up capital is 100,000 shares, which settles which of the two was misread.
     expect(run(['7.00', '8.60'], '1,000').map((value) => [value.value, value.checks])).toEqual([[7, ['E2 profit over paid-up shares']]]);
     expect(run(['7.00', '8.60'], '2,000')).toEqual([]);
+    // The profit printed again on the per-share line (PTL, December 2025) agrees with itself in every column.
+    expect(run(['700', '560'])).toEqual([]);
   });
 
   it('confirms EPS of any size against the listed share count the platform sends (E4)', () => {

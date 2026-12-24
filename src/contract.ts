@@ -15,7 +15,7 @@ import type { PayoutCandidate } from './payout.js';
 import type { MarketDataset, MarketDocumentPayload } from './market/index.js';
 
 export const SCHEMA_VERSION = 1;
-export const EXTRACTOR_VERSION = 20;
+export const EXTRACTOR_VERSION = 21;
 
 export const LIMITS = {
   lines: 400,
