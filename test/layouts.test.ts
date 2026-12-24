@@ -32,6 +32,25 @@ describe('a cash flow captioned by dates and without "net"', () => {
   });
 });
 
+describe('a section total printed with no caption under a captioned part', () => {
+  const rows = (total: string) => [
+    row('Cash flows from operations', ['(868)', '20,880'], ['CASH FLOWS FROM OPERATING ACTIVITIES']),
+    row('Purchase of investments', ['(4,784)', '(10,584)']),
+    row('Net cash generated from/(used in) operating activities', ['(4,784)', '(10,584)']),
+    row('', [total, '10,296']),
+    row('CASH FLOWS FROM INVESTING ACTIVITIES', ['-', '-']),
+    row('Net increase / (decrease) in cash and cash equivalents', ['(5,652)', '10,296']),
+  ];
+
+  it('takes the uncaptioned line when it adds the captioned part to an earlier line', () => {
+    expect(items('cash_flow', rows('(5,652)'))).toMatchObject({ cash_from_operations: -5652, cash_from_investing: 0, net_change_in_cash: -5652 });
+  });
+
+  it('keeps the captioned line when the uncaptioned one does not add up in every column', () => {
+    expect(items('cash_flow', rows('(5,952)'))).toMatchObject({ cash_from_operations: -4784 });
+  });
+});
+
 describe('other wordings of the lines a statement is proven by', () => {
   it.each([
     ['cash_at_beginning', 'Cash and cash equivalents at beginning of period'],

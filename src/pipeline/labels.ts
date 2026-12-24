@@ -319,6 +319,13 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
     matches.push(match);
     unmatched.splice(unmatched.indexOf(match.row), 1);
   }
+  if (kind === 'cash_flow') for (const match of matches.filter(({ items }) => items.some((item) => SECTION_ITEM.test(item)))) {
+    const total = totalUnderPartTotal(rows, match.row);
+    if (!total) continue;
+    unmatched.push(match.row);
+    match.row = total;
+    match.rule = 'the uncaptioned line that closes the section';
+  }
   const earlier = kind === 'income' ? earlierStages(matches) : [];
   return { matches: matches.filter((match) => !earlier.includes(match)), unmatched: [...unmatched, ...earlier.map((match) => match.row)] };
 }
@@ -373,9 +380,35 @@ function closingTotals(rows: StatementRow[], matches: Match[]): Match[] {
     const section = PLAIN_SECTION_TOTAL.exec(normalizeLabel(row.label))?.[1];
     const next = rows[index + 1];
     if (!section || taken.has(`cash_from_${section === 'operating' ? 'operations' : section}`) || matches.some((match) => match.row === row)) return [];
-    const closes = next && (next.headings.some((heading) => /(?:operating|investing|financing) activities/u.test(normalizeLabel(heading))) || NET_CHANGE.test(normalizeLabel(next.label)));
+    const closes = closesSection(next);
     return closes ? [{ row, items: [`cash_from_${section === 'operating' ? 'operations' : section}`], rule: `the ${section} section's last row` }] : [];
   });
+}
+
+const SECTION_ITEM = /^cash_from_(?:operations|investing|financing)$/u;
+
+/**
+ * R15: FECM captions only the last part of its operating section "Net cash used in operating
+ * activities" and prints the section's total under it with no caption. The captioned row is a part
+ * when the uncaptioned line right under it closes the section and, in every column, is that row
+ * plus one earlier line of the statement.
+ */
+function totalUnderPartTotal(rows: StatementRow[], captioned: StatementRow): StatementRow | undefined {
+  const index = rows.indexOf(captioned);
+  const total = rows[index + 1];
+  if (!total || normalizeLabel(total.label) || !(closesSection(rows[index + 2]) || SECTION_NAME.test(normalizeLabel(rows[index + 2]?.label ?? '')))) return undefined;
+  const adds = (part: StatementRow) => part.values.some((value) => !!value) && total.values.length > 0 && total.values.every((value, column) => {
+    const [a, b] = [captioned.values[column] ?? null, part.values[column] ?? null];
+    return value !== null && a !== null && b !== null && Math.abs(a + b - value) <= 1;
+  });
+  return rows.slice(0, index).some(adds) ? total : undefined;
+}
+
+const SECTION_NAME = /(?:operating|investing|financing) activities/u;
+
+/** Whether a section ends above this row: it opens the next one, or is the net change in cash. */
+function closesSection(next: StatementRow | undefined): boolean {
+  return !!next && (next.headings.some((heading) => SECTION_NAME.test(normalizeLabel(heading))) || NET_CHANGE.test(normalizeLabel(next.label)));
 }
 
 /** "Net decrease in cash and cash equivalents" over "during the year": a caption wrapped before its figures, the first line read as a heading. */

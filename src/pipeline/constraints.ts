@@ -604,13 +604,16 @@ function identities(context: Context): Constraint[] {
     if (statement === 'cash_flow') {
       // F4: operating + investing + financing = net change in cash; advisory when a figure is
       // printed between the last section total and the net change.
-      const f4 = ['cash_from_operations', 'cash_from_investing', 'cash_from_financing', 'net_change_in_cash'];
-      if (all(...f4)) {
-        const cells = f4.map((item) => get(item).cell!);
-        const last = [...cells.slice(0, 3)].sort((a, b) => context.rowIndex(b) - context.rowIndex(a))[0]!;
-        const rows = between(context, last, cells[3]!);
-        const advisory = !rows || !accountsFor(context, last.table, cells.slice(0, 3), rows, last.column);
-        constraints.push(constraint('F4', `F4 ${period}`, 'operating + investing + financing = net change in cash', [t('cash_from_operations', 1), t('cash_from_investing', 1), t('cash_from_financing', 1), t('net_change_in_cash', -1)], { advisory }));
+      // A statement that nowhere names financing activities has two sections (FECM).
+      const change = group.get('net_change_in_cash')?.cell;
+      const financed = !change || context.tables[change.table]!.rows.some((row) => [row.label, ...row.headings].some((text) => /\bfinancing activit/u.test(normalizeLabel(text))));
+      const sections = ['cash_from_operations', 'cash_from_investing', ...(financed ? ['cash_from_financing'] : [])];
+      if (all(...sections, 'net_change_in_cash')) {
+        const cells = sections.map((item) => get(item).cell!);
+        const last = [...cells].sort((a, b) => context.rowIndex(b) - context.rowIndex(a))[0]!;
+        const rows = between(context, last, change!);
+        const advisory = !rows || !accountsFor(context, last.table, cells, rows, last.column);
+        constraints.push(constraint('F4', `F4 ${period}`, 'operating + investing + financing = net change in cash', [...sections.map((item) => t(item, 1)), t('net_change_in_cash', -1)], { advisory }));
       }
       // F5: opening cash + net change (+ exchange differences, when printed) = closing cash;
       // advisory when another figure is printed among them (cash acquired on an amalgamation, an

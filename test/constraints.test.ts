@@ -244,6 +244,14 @@ describe('identities per period', () => {
     expect(byId.get(`X4 ${period}`)!.terms.map((term) => term.cell.row)).toEqual(['f14', 'b3', 'c2']);
   });
 
+  it('F4 over two sections when the statement nowhere names financing activities', () => {
+    const period = '2025-06-30/12 unconsolidated';
+    const twoSections = (investing: string) => cashFlowRows().filter((item) => !['f9', 'f10', 'f11'].includes(item.id)).map((item) =>
+      item.id === 'f8' ? row('f8', item.label, [investing, '(800)']) : item.id === 'f12' ? row('f12', item.label, ['1,000', '960']) : item);
+    expect(build([table('cash_flow', twoSections('(1,000)'))]).state(`F4 ${period}`)).toBe(true);
+    expect(build([table('cash_flow', twoSections('(100)'))]).state(`F4 ${period}`)).toBe(false);
+  });
+
   it('fails the identity a misread cell breaks', () => {
     const rows = incomeRows();
     rows[13] = row('i14', 'Profit for the year', ['1,780', '1,560']);
