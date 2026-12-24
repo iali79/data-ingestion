@@ -69,6 +69,11 @@ describe('a filing the financials portal does not hand over', () => {
     await expect(downloadFiling(portal)).rejects.toMatchObject({ code: 'download_failed' });
   });
 
+  it('says what each site answered when neither gives it', async () => {
+    serve({ [portal]: Buffer.alloc(0), [twin]: new Error('download failed with HTTP 429') });
+    await expect(downloadFiling(portal)).rejects.toMatchObject({ code: 'download_failed', message: expect.stringMatching(/no file for this filing.*HTTP 429/u) });
+  });
+
   it('is the shortened copy when the other site has nothing better', async () => {
     const short = Buffer.from('%PDF-1.7 pages');
     serve({ [portal]: short, [twin]: Buffer.alloc(0) });

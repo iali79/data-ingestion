@@ -102,7 +102,7 @@ export async function processFinancialsTask(task: StatementTask): Promise<Financ
  */
 export async function downloadFiling(sourceUrl: string): Promise<Buffer> {
   const number = /^https:\/\/financials\.psx\.com\.pk\/lib\/DownloadPDF\.php\?id=(\d+)$/u.exec(sourceUrl)?.[1];
-  let refused: unknown;
+  const refused: unknown[] = [];
   let cutShort: Buffer | null = null;
   for (const url of number ? [sourceUrl, `https://dps.psx.com.pk/download/document/${number}.pdf`] : [sourceUrl]) {
     try {
@@ -114,16 +114,19 @@ export async function downloadFiling(sourceUrl: string): Promise<Buffer> {
         cutShort ??= buffer;
       } else {
         const missing = buffer.length === 0 || /^\s*Requested File does not exist/u.test(buffer.subarray(0, 100).toString('latin1'));
-        refused ??= missing
+        refused.push(missing
           ? new DocumentExtractionError('download_failed', 'the portal has no file for this filing')
-          : new DocumentExtractionError('unsupported_type', 'the filing is not a PDF');
+          : new DocumentExtractionError('unsupported_type', 'the filing is not a PDF'));
       }
     } catch (error) {
-      refused ??= error;
+      refused.push(error);
     }
   }
   if (cutShort) return cutShort;
-  throw refused;
+  // The second site's answer is why the filing could not be read at all, so it is reported too.
+  const [first, second] = refused;
+  if (second instanceof Error && first instanceof DocumentExtractionError) throw new DocumentExtractionError(first.code, `${first.message}; the data portal: ${second.message}`);
+  throw first;
 }
 
 /** What each stage did, for the admin panel's history. Labels and reasons only, never page text. */
