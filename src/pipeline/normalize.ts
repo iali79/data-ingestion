@@ -1,9 +1,11 @@
 import type { ConsolidationBasis, StatementType } from '../parser.js';
+import type { BasisSignal } from './basis.js';
 import type { Statement } from '../financials/definitions.js';
-import { monthsSince, unitFromHeaders, unitFromText } from '../financials/conventions.js';
+import { monthsSince } from '../financials/conventions.js';
+import { linesAboveFigures, printedUnit, unitFromShareCapital } from './units.js';
 import type { SelectedStatement } from './classify.js';
 import type { PageTable, PageTables } from './tables.js';
-import { rebuildFromText } from './fused.js';
+import { rebuildFromText, settleCaptions } from './fused.js';
 
 /**
  * Stage 5a -- a statement's table(s) as rows and dated value columns.
@@ -46,19 +48,23 @@ export interface StatementTable {
   statementType: StatementType;
   basis: ConsolidationBasis;
   pages: number[];
-  method: 'docling-pdf' | 'docling-ocr' | 'pdf-words' | 'mixed';
+  method: 'docling-pdf' | 'docling-ocr' | 'pdf-words' | 'ocr-words' | 'mixed';
   title: string;
-  /** Rupees per printed unit; null when the statement prints no unit (see `inheritUnits`). */
+  /** Rupees per printed unit; 1 when none is printed or proven, until `inheritUnits`. */
   unitScale: number;
   unitPrinted: boolean;
+  /** No unit is printed and no other statement settles it: read as rupees, and not published (rule U5). */
+  unitAssumed?: boolean;
   columns: StatementColumn[];
   rows: StatementRow[];
   problems: string[];
+  /** What the page says about its basis (basis.ts), copied from the classification for the proof stage. */
+  basisSignals?: BasisSignal[];
 }
 
 const KIND: Record<StatementType, Statement> = { income_statement: 'income', balance_sheet: 'balance', cash_flow: 'cash_flow' };
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const MONTH_DATE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s*(\d{1,2})\b|\b(\d{1,2})\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/iu;
+const MONTH_DATE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:[a-z]{0,3}mber)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s*(\d{1,2})\b|\b(\d{1,2})\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:[a-z]{0,3}mber)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/iu;
 /**
  * Header dates written short -- "30-Jun-23", "30 June 25", "30.06.2025" -- as "June 30, 2023", the
  * form the column rules read. A two-digit year is this century's. Only header and title text is
@@ -75,8 +81,41 @@ const HYPHEN_MONTH_DATE = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([
 const GLUED_YEAR = /\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d{1,2})\s*,((?:19|20)\d{2})(?![\d,])/giu;
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+/**
+ * What the columns are dated against: the task's period (null when it was impossible, see
+ * period.ts), whether the filing is annual when that cannot be read from the period, and the
+ * financial year-end's month-day ("-06-30") from the balance sheet or the task's hint.
+ */
+export interface FilingPeriod {
+  periodEnded: string | null;
+  yearEndMonthDay?: string | null;
+  /** The task's own year-end (C13), known before the balance sheet has given one. */
+  fiscalYearEnd?: string | null;
+  annual?: boolean;
+}
+
+/**
+ * A header whose only date is a month and a two-digit number ("September-25"): the number is the year.
+ * Left alone when the text prints any four-digit year, a day range ("January 01 to March 31") or more
+ * than one such month, where the number may be a day.
+ */
+function monthShortYear(text: string): string {
+  if (/(?<![\d,.])(?:19|20)\d{2}(?![\d,.])/u.test(text) || /\bto\b/iu.test(text)) return text;
+  if ([...text.matchAll(MONTH_SHORT_YEAR)].length !== 1) return text;
+  return text.replace(MONTH_SHORT_YEAR, (_whole, month: string, rest: string, year: string) => `${month}${rest} 20${year}`);
+}
+
+/** "2 0 2 6": a year letter-spaced by the print, every digit alone between single spaces. */
+const SPACED_YEAR = /(?<![\d,.])([12]) ([09]) (\d) (\d)(?![\d,.])/gu;
+/**
+ * "September-25", "Jun 25" with nothing after: a month and a two-digit number is a year only when the
+ * number cannot be a period's last day (28 to 31 are; "Sep-30" stays a day). Banks print interim columns this way.
+ */
+const MONTH_SHORT_YEAR = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([a-z]*)\.?[-\s/]((?:0\d|1\d|2[0-7]))(?![\d,:])/giu;
+
 export function expandShortDates(text: string): string {
-  return text
+  const expanded = text
+    .replace(SPACED_YEAR, (whole, a: string, b: string, c: string, d: string) => (`${a}${b}` === '20' || `${a}${b}` === '19' ? `${a}${b}${c}${d}` : whole))
     .replace(HYPHEN_MONTH_DATE, (_whole, month: string, rest: string, day: string, year: string) => `${month}${rest} ${day}, ${year}`)
     .replace(GLUED_YEAR, (_whole, monthDay: string, year: string) => `${monthDay}, ${year}`)
     .replace(SHORT_MONTH_DATE, (whole, day: string, month: string, year: string) => {
@@ -89,6 +128,7 @@ export function expandShortDates(text: string): string {
       if (index < 0 || index > 11 || Number(day) < 1 || Number(day) > 31) return whole;
       return `${MONTH_NAMES[index]} ${Number(day)}, ${year}`;
     });
+  return monthShortYear(expanded);
 }
 
 /**
@@ -108,6 +148,8 @@ const DAY_RANGE = new RegExp(
 /** A month and year with no day: "September 2024", "Sep, 2024", "Dec 2023". */
 const MONTH_YEAR = new RegExp(`\\b${MONTH_NAME}\\s*,?\\s*(?:19|20)\\d{2}(?![\\d,])`, 'iu');
 const MONTH_BEFORE_YEAR = new RegExp(`\\b${MONTH_NAME}(?=\\s*,?\\s*(?:19|20)\\d{2}(?![\\d,]))`, 'iu');
+/** "Period ended": the year to date, with no length of its own (C12). */
+const PERIOD_ENDED = /\bperiod\s+ended\b/iu;
 const PERIOD_PHRASE = /\b(three|3)[-\s]months?\b|\bquarter\b|\b(six|6)[-\s]months?\b|\bhalf[-\s]?year|\b(nine|9)[-\s]months?\b|\b(twelve|12)[-\s]months?\b|\byear\s+ended\b/iu;
 const NOTE_REF = /^\d{1,2}(?:\.\d{1,2}){0,2}(?:\s*[&,]\s*\d{1,2}(?:\.\d{1,2}){0,2})*$/u;
 const FIGURE = /^\(?-?\d{1,3}(?:,\d{3})*(?:\.\d+)?\)?$|^\(?-?\d+(?:\.\d+)?\)?$/u;
@@ -127,7 +169,7 @@ const FUSED_HEADING =
 export function buildStatementTable(
   statement: SelectedStatement,
   pages: PageTables[],
-  filing: { periodEnded: string; yearEndMonthDay?: string | null },
+  filing: FilingPeriod,
   layoutText: (page: number) => string | null = () => null,
 ): StatementTable {
   const kind = KIND[statement.statementType];
@@ -153,6 +195,7 @@ export function buildStatementTable(
     columns: [],
     rows: [],
     problems,
+    ...(statement.signals ? { basisSignals: statement.signals } : {}),
   };
   if (pieces.length === 0) {
     problems.push('no table found on the statement pages');
@@ -237,7 +280,7 @@ export function buildStatementTable(
         values,
         note: note && NOTE_REF.test(note.replace(/\s+/gu, ' ')) ? note : null,
         headings: pending,
-        ocr: page.method === 'docling-ocr',
+        ocr: page.method === 'docling-ocr' || page.method === 'ocr-words',
       });
       pending = [];
     }
@@ -256,16 +299,43 @@ export function buildStatementTable(
   }
   splitFusedRows(rows, (row) => row.ocr && layoutText(row.page) === null);
   mergeSplitRows(rows, fromText.rebuilt);
+  const settled = settleCaptions(rows, layoutText);
+  if (settled.length > 0) problems.push(`${settled.length} row(s) given the caption printed on their line (R10): ${settled.map((row) => row.label || '(no caption)').join('; ').slice(0, 200)}`);
+  problems.push(...settleTotalAssets(statement.statementType, rows));
   if (titleExtra.length > 0) title = `${title} ${titleExtra.join(' ')}`.trim();
   // The unit ("Rupees in '000") is printed in the header, the title block, or a body cell of the
   // first row, depending on how the table was drawn.
   const cellTexts = grids.flatMap(({ grid }) => Array.from({ length: Math.min(grid.rows, 4) }, (_, r) => Array.from({ length: grid.cols }, (_, c) => grid.cell(r, c))).flat());
-  const unitText = [...headerTexts, title, ...pageTexts.map((text) => text.text), ...cellTexts].join('\n');
-  // "Rupees (Un-audited) | in '000" -- the unit split across two header cells.
-  const unitScale = unitFromText(unitText) ?? (/\brupees\b[^\n]{0,40}?\n?[^\n]{0,20}?['‘’`]\s*000\b/iu.test(unitText) ? 1_000 : null)
-    ?? unitFromHeaders(headerTexts);
+  // A bare "(Rupees)" counts only above the figures: on the page's text layer, else in the text over the first table.
+  const firstTop = pieces[0]!.table.bbox[1];
+  const firstPage = pieces[0]!.page;
+  const layout = layoutText(firstPage.pageNumber);
+  const above = layout ? linesAboveFigures(layout) : firstPage.texts.filter((text) => text.bbox[1] < firstTop).map((text) => text.text);
+  const printed = printedUnit(headerTexts, title, [...pageTexts.map((text) => text.text), ...cellTexts], above);
+  const proven = unitFromShareCapital(rows);
+  if (proven && printed && proven !== printed) problems.push(`the page prints x${printed}, but its share capital line proves x${proven}`);
+  const unitScale = proven ?? printed;
   const columns = describeColumns(headerTexts, title, kind, filing);
   return { ...base, title, unitScale: unitScale ?? 1, unitPrinted: unitScale !== null, columns, rows };
+}
+
+/**
+ * Rule R8: "Total assets" beside the current assets' subtotal, with the total itself uncaptioned on
+ * the next row (a caption set a little above its figures; GGL). Moved down only where the
+ * arithmetic settles it in every column: the uncaptioned row is this row plus the uncaptioned
+ * non-current subtotal above. Left alone, the subtotal went out as the company's total assets.
+ */
+export function settleTotalAssets(kind: SelectedStatement['statementType'], rows: StatementRow[]): string[] {
+  const at = kind === 'balance_sheet' ? rows.findIndex((row) => /^total\s+assets$/iu.test(row.label.trim())) : -1;
+  const [captioned, next] = [rows[at], rows[at + 1]];
+  if (!captioned || !next || next.label || next.page !== captioned.page) return [];
+  const adds = (other: StatementRow) =>
+    captioned.values.some((value) => value) &&
+    captioned.values.every((value, index) => value !== null && other.values[index] != null && next.values[index] != null && Math.abs(value + other.values[index]! - next.values[index]!) <= 1);
+  if (!rows.slice(0, at).some((row) => !row.label && adds(row))) return [];
+  next.label = captioned.label;
+  captioned.label = '';
+  return ['"Total assets" was printed beside the current assets subtotal; moved to the total below it (R8)'];
 }
 
 /**
@@ -478,7 +548,7 @@ function isHeaderOnly(raw: string): boolean {
 
 /** The tables of a page that belong to this statement: all of them, or on a shared page those under its title. */
 function tablesFor(statement: SelectedStatement, page: PageTables): PageTable[] {
-  const usable = page.tables.filter((table) => table.rows >= 3 && table.cols >= 2).flatMap(splitSideBySide);
+  const usable = page.tables.filter((table) => table.rows >= 3 && table.cols >= 2).map(undoubleCells).flatMap(splitSideBySide);
   if (!statement.columns || usable.length <= 1) return usable;
   // Side by side: the statement's share of the page width, from the layout-text columns.
   const [start, end] = statement.columns;
@@ -488,6 +558,29 @@ function tablesFor(statement: SelectedStatement, page: PageTables): PageTable[] 
     const centre = (table.bbox[0] + table.bbox[2]) / 2;
     return centre >= left && centre <= right;
   });
+}
+
+/** A cell's text printed twice in a row: "Profit before taxation Profit before taxation", "(965,823) (965,823)". */
+function repeatedHalf(text: string): string | null {
+  const words = clean(text).split(' ');
+  if (words.length < 2 || words.length % 2 !== 0) return null;
+  const half = words.length / 2;
+  return words.slice(0, half).join(' ') === words.slice(half).join(' ') ? words.slice(0, half).join(' ') : null;
+}
+
+/**
+ * Some filings' text layer holds every glyph twice, and Docling then reads each cell as its text
+ * twice. Such a cell is collapsed only when the whole table does it, captions included: a caption
+ * never repeats itself, whereas two figures that happen to be equal ("- -", two columns fused into
+ * one cell) are a real reading that splitFusedRows handles.
+ */
+export function undoubleCells(table: PageTable): PageTable {
+  const filled = table.cells.filter((cell) => clean(cell.text) !== '');
+  const doubled = filled.filter((cell) => repeatedHalf(cell.text) !== null);
+  const captions = doubled.filter((cell) => /[a-z]{3}/iu.test(cell.text));
+  const allCaptions = filled.filter((cell) => /[a-z]{3}/iu.test(cell.text));
+  if (filled.length < 6 || captions.length < 3 || captions.length < allCaptions.length * 0.9 || doubled.length < filled.length * 0.8) return table;
+  return { ...table, cells: table.cells.map((cell) => { const once = repeatedHalf(cell.text); return once === null ? cell : { ...cell, text: once }; }) };
 }
 
 /**
@@ -629,6 +722,8 @@ const HEADER_SEQUENCE = new RegExp(`^(?:${HEADER_TOKEN}[\\s,]*)+$`, 'iu');
 
 /** Which grid column holds labels, which the note references, which values. */
 export function columnLayout(grid: Grid): { label: number; note: number | null; values: number[] } {
+  // The table model can return a table with no columns at all.
+  if (grid.cols === 0) return { label: 0, note: null, values: [] };
   const stats = Array.from({ length: grid.cols }, (_, col) => {
     let figures = 0;
     let notes = 0;
@@ -659,18 +754,14 @@ export function describeColumns(
   headers: string[],
   title: string,
   kind: Statement,
-  filing: { periodEnded: string; yearEndMonthDay?: string | null },
+  filing: FilingPeriod,
 ): StatementColumn[] {
   headers = headers.map(expandShortDates);
   title = expandShortDates(title);
   const titleDate = monthDay(title);
   const titlePhrase = PERIOD_PHRASE.exec(title);
   const titleMonths = titlePhrase && /year\s+ended/iu.test(titlePhrase[0]) && !/quarter|months|half/iu.test(title) ? 12 : null;
-  // A title's "quarter" names the filing's quarter, not a length: a cash flow "for the third
-  // quarter ended September 30" covers nine months. Only the first quarter is three months
-  // whichever statement prints it.
-  const titleLengths = periodPhrases(title.replace(/\b(?:(first|1st)\s+)?quarter\b/giu, (_whole, first?: string) => (first ? 'three months' : ' ')));
-  const titleLength = titleLengths.size === 1 ? [...titleLengths][0]! : null;
+  const titleLength = titlePeriodLength(title);
   // C9: when any header prints its own period phrase, the others' lengths are not guessed from
   // the title or the year-end: a half-year filing that also prints the quarter would otherwise
   // date the quarter's columns as six months.
@@ -679,7 +770,7 @@ export function describeColumns(
     const years = [...header.matchAll(/(?<![\d,.])((?:19|20)\d{2})(?![\d,.])/gu)].map((match) => match[1]!);
     const year = years.at(-1) ?? null;
     // C8: an annual filing's column that prints only its year ends at the financial year-end.
-    const annualFiling = /^\d{4}$/u.test(filing.periodEnded);
+    const annualFiling = filing.annual ?? /^\d{4}$/u.test(filing.periodEnded ?? '');
     // The note column's word glued onto a date ("NoteSeptember 30") is not part of the period.
     const dating = header.replace(/\b(?:Note|NOTE|note)s?(?=[A-Z]|\s|$)/gu, ' ');
     const range = monthRange(dating);
@@ -693,9 +784,7 @@ export function describeColumns(
       (year ? monthYearDate(dating, year, titleDate) : null) ??
       titleDate ??
       (annualFiling ? filing.yearEndMonthDay ?? null : null);
-    const phrases = periodPhrases(dating);
-    // C10: a month range is the column's length; a printed phrase that disagrees makes it unknown.
-    if (range) phrases.add(range.months ?? Number.NaN);
+    const phrases = headerLengths(header);
     const sinceYearEnd = date && filing.yearEndMonthDay ? monthsSince(filing.yearEndMonthDay, date) : null;
     // C9: a header naming two lengths ("Year Ended Quarter": Docling merged the "Half Year Ended"
     // and "Quarter Ended" spans and lost a word) has no length it can be trusted for.
@@ -704,14 +793,23 @@ export function describeColumns(
         ? 0
         : phrases.size === 1
           ? Number.isNaN([...phrases][0]) ? null : [...phrases][0]!
-          : phrases.size > 1 || phrased
+          : // C12: "Period ended" prints no length, and means the year to date: the months since the year-end.
+            phrases.size === 0 && PERIOD_ENDED.test(dating)
+            ? sinceYearEnd
+            : phrases.size > 1 || phrased
             ? null
             : titleMonths ?? fromTitleOrYearEnd(titleLength, sinceYearEnd);
     if (!year || !date) return { index, header, periodEnd: null, months, kept: false, reason: 'column period not printed' };
     const periodEnd = `${year}${date}`;
-    const reason = columnProblem(periodEnd, months, kind, filing.periodEnded);
+    const reason = columnProblem(periodEnd, months, kind, filing.periodEnded)
     return { index, header, periodEnd, months, kept: !reason, ...(reason ? { reason } : {}) };
   });
+  if (kind === 'balance') settleInterimComparative(columns, title, filing);
+  // C17: a statement reports no date after its own. A comparative headed "June 30, 2026" in the March
+  // 2026 accounts (SFL, MFL) is the previous June misprinted, and would be stored as next year's.
+  // Only beside a column that carries the filing's own date: PSX's own record of the period can be wrong.
+  if (filing.periodEnded && columns.some((column) => column.kept && column.periodEnd === filing.periodEnded))
+    for (const column of columns.filter((item) => item.kept && item.periodEnd! > filing.periodEnded!)) Object.assign(column, { kept: false, reason: 'dated after the statement itself' });
   const seen = new Map<string, number>();
   for (const column of columns) if (column.kept) seen.set(`${column.periodEnd}|${column.months}`, (seen.get(`${column.periodEnd}|${column.months}`) ?? 0) + 1);
   for (const column of columns) {
@@ -723,8 +821,59 @@ export function describeColumns(
   return columns;
 }
 
+/**
+ * C18: an interim balance sheet compares with the last year-end, never with the same day a year
+ * earlier. A comparative that reads so took the title's day because its own was printed out of the
+ * header's reach ("30 September" and "31 December" on a line above the years), or was misprinted by
+ * the filer. It takes the one other month-end the title area prints; with none, or several, it is
+ * not kept: it would store December's balances as September's.
+ */
+function settleInterimComparative(columns: StatementColumn[], title: string, filing: FilingPeriod): void {
+  // With no usable period and no word on the report's type (C14), whether it is interim is not known.
+  if (filing.annual ?? !/^\d{4}-/u.test(filing.periodEnded ?? '')) return;
+  const dated = columns.filter((column) => column.kept);
+  const own = dated.map((column) => column.periodEnd!).sort().at(-1);
+  if (!own || own.slice(4) === filing.fiscalYearEnd) return;
+  const day = own.slice(4);
+  const others = new Set(
+    [...title.matchAll(new RegExp(MONTH_DATE.source, 'giu'))]
+      .map((match) => monthDay(match[0]))
+      .filter((found): found is string => found !== null && found !== day && found === monthEnd('2001', Number(found.slice(1, 3)))),
+  );
+  for (const column of dated) {
+    if (column.periodEnd === own || column.periodEnd!.slice(4) !== day) continue;
+    const yearEnd = `${column.periodEnd!.slice(0, 4)}${[...others][0]}`;
+    if (others.size === 1 && monthDay(column.header) === null && yearEnd < own) column.periodEnd = yearEnd;
+    else Object.assign(column, { kept: false, reason: 'an interim balance sheet compares with the last year-end, not this day a year earlier' });
+  }
+}
+
+/**
+ * The one length a statement's title prints ("For the half year ended" 6), or null when it prints
+ * none or several. A title's "quarter" names the filing's quarter, not a length: a cash flow "for
+ * the third quarter ended September 30" covers nine months. Only the first quarter is three months
+ * whichever statement prints it.
+ */
+export function titlePeriodLength(title: string): number | null {
+  const lengths = periodPhrases(title.replace(/\b(?:(first|1st)\s+)?quarter\b/giu, (_whole, first?: string) => (first ? 'three months' : ' ')));
+  return lengths.size === 1 ? [...lengths][0]! : null;
+}
+
+/**
+ * The lengths a column header prints: its phrases ("Nine months ended") and, C10, its month range
+ * ("JAN-MAR": three months). A range that is no whole period and a phrase that disagrees with it
+ * make the column's length unknown.
+ */
+export function headerLengths(header: string): Set<number> {
+  const dating = header.replace(/\b(?:Note|NOTE|note)s?(?=[A-Z]|\s|$)/gu, ' ');
+  const lengths = periodPhrases(dating);
+  const range = monthRange(dating);
+  if (range) lengths.add(range.months ?? Number.NaN);
+  return lengths;
+}
+
 /** The period lengths a header's phrases name: "Nine months ended" {9}, "Year Ended Quarter" {12, 3}. */
-function periodPhrases(header: string): Set<number> {
+export function periodPhrases(header: string): Set<number> {
   return new Set([...header.matchAll(new RegExp(PERIOD_PHRASE.source, 'giu'))].map((match) => phraseMonths(match[0])));
 }
 
@@ -793,11 +942,12 @@ function monthDay(text: string): string | null {
   return `-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function columnProblem(periodEnd: string, months: number | null, kind: Statement, filingPeriod: string): string | null {
+function columnProblem(periodEnd: string, months: number | null, kind: Statement, filingPeriod: string | null): string | null {
   const date = Date.parse(`${periodEnd}T00:00:00Z`);
   if (Number.isNaN(date) || new Date(date).toISOString().slice(0, 10) !== periodEnd) return 'not a date';
   if (kind !== 'balance' && (months === null || ![3, 6, 9, 12].includes(months))) return 'no period length';
-  const reference = /^\d{4}$/u.test(filingPeriod) ? Date.parse(`${filingPeriod}-06-30T00:00:00Z`) : Date.parse(`${filingPeriod}T00:00:00Z`);
+  // No window when the task's period was set aside as impossible (period.ts): the printed dates alone date the columns.
+  const reference = filingPeriod === null ? Number.NaN : /^\d{4}$/u.test(filingPeriod) ? Date.parse(`${filingPeriod}-06-30T00:00:00Z`) : Date.parse(`${filingPeriod}T00:00:00Z`);
   if (!Number.isNaN(reference) && Math.abs(date - reference) > PERIOD_WINDOW_DAYS * 86_400_000) return 'too far from the filing period';
   return null;
 }
@@ -810,7 +960,9 @@ function columnProblem(periodEnd: string, months: number | null, kind: Statement
  * positive is printed with one. The typographic minus sign (U+2212) is a minus. Anything else
  * unreadable is null -- a figure is never guessed.
  */
-export function parseFigure(raw: string): number | null {
+export function parseFigure(input: string): number | null {
+  // A unit header the table model glued to the first body figure: "51.33 -------------- (Rupees)", "1.18 (Rupees)".
+  const raw = input.replace(/(?<=\d\)?)\s+(?:[-–—_]{3,}.*|\(rupees\)[-–—_\s]*)$/iu, '');
   if (fusedFigures(raw)) return null;
   let text = raw.replace(/\s+/gu, '').replace(/−/gu, '-').replace(/^[|\[\]'‘’"“”_=—§]+(?=[\d(])/u, '').replace(/[|\[\]'‘’"“”_*†‡]+$/u, '').replace(/[.,:]+$/u, '');
   if (DASH.test(text) || /^nil$/iu.test(text)) return 0;

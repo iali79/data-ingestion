@@ -27,6 +27,8 @@ interface Sample {
   periodEnded: string;
   /** A reviewer's hints for the filing, as production sends them (hints.ts). */
   hints?: unknown;
+  /** The company's financial year-end, "MM-DD", as the task context would carry it. */
+  fiscalYearEnd?: string;
 }
 
 /** An answer key exported from the review panel: the samples and their answers in one file. */
@@ -61,7 +63,7 @@ async function main(): Promise<void> {
     try {
       const pdf = await obtainPdf(sample.url, id, workDir);
       // As in production: market-based items are left to the server (source "runtime").
-      const result = await extractFilingFinancials(pdf, { periodEnded: sample.periodEnded, hints: sample.hints }, () => null, workDir);
+      const result = await extractFilingFinancials(pdf, { periodEnded: sample.periodEnded, hints: sample.hints, reportType: sample.reportType, fiscalYearEnd: sample.fiscalYearEnd }, () => null, workDir);
       const payload = financialsPayload({ ...sample, sourceUrl: sample.url }, result);
       const score = answers[sample.url] ? scorePeriods(result.periods, answers[sample.url]!) : null;
       if (score) {
@@ -146,6 +148,7 @@ function detail(sample: Sample, id: string, result: FilingResult, score: Score |
     for (const problem of statement.problems) lines.push(`  - problem: ${problem}`);
   }
   for (const drop of result.drops) lines.push(`- dropped ${drop.item}: ${drop.reason}`);
+  for (const item of result.unproven) lines.push(`- NOT PUBLISHED ${item.statement} ${item.basis}: ${item.reason}`);
   for (const period of result.periods) {
     lines.push('', `#### ${period.periodEnd} ${period.periodType} (${period.basis})${period.price ? ` price ${period.price.close} on ${period.price.date}` : ''}`, '', '| Section | Item | Value | Source |', '|---|---|---|---|');
     for (const [name, section] of [['income', period.income], ['balance', period.balance], ['cash flow', period.cashFlow], ['ratios', period.ratios]] as const) {

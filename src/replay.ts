@@ -7,14 +7,15 @@ import { buildPeriods, droppedItemKeys, type PeriodFigures, type ReportedValue }
 import { runCommand } from './extraction.js';
 import type { DocumentAnalysis, PageAnalysis } from './pipeline/analyse.js';
 import { classifyPages, type Classification } from './pipeline/classify.js';
-import { buildStatements, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
+import type { Unproven } from './pipeline/proof.js';
+import { buildStatements, proveStatements, verifyStatements, type Rereader, type StatementSummary } from './pipeline/filing.js';
 import type { Correction } from './pipeline/constraint-types.js';
 import { rereadCells } from './pipeline/reread.js';
 import { normalizeLabel } from './pipeline/labels.js';
 import type { StatementRow, StatementTable } from './pipeline/normalize.js';
 import { readNotes } from './pipeline/notes.js';
 import type { TableExtraction } from './pipeline/tables.js';
-import { confirmTotals, MAX_RUN, TOTAL_LABEL, type Drop } from './pipeline/validate.js';
+import { confirmTotals, TOTAL_LABEL, totalRuns, type Drop } from './pipeline/validate.js';
 import { countFigures, scorePeriods, type AnswerKey, type Score } from './score.js';
 
 /**
@@ -129,8 +130,6 @@ export interface FilingMetrics extends FilingMeta {
     /** Printed total cells (a total row in a kept column) that no run confirms. */
     unconfirmedTotals: number;
     crossColumnFailures: number;
-    /** Cells where the mirror in this file and confirmTotals disagree; must be 0. */
-    mirrorMismatches: number;
   };
   score: Score | null;
   /** What the run itself recorded, to see how far the current code has moved from it. */
@@ -175,34 +174,11 @@ async function readJson<T>(file: string): Promise<T | null> {
   }
 }
 
-/** Every A1 run confirmTotals finds, with its rows. The same walk as confirmTotals, recording the runs. */
+/** Every A1 run of a table, by row id. */
 export function a1Runs(table: StatementTable, tableIndex = 0): A1Run[] {
-  const runs: A1Run[] = [];
-  for (const column of table.columns) {
-    const live: StatementRow[] = [];
-    for (const row of table.rows) {
-      const value = row.values[column.index];
-      if (value === null || value === undefined) continue;
-      const label = normalizeLabel(row.label);
-      if (!label || TOTAL_LABEL.test(label)) {
-        let sum = 0;
-        let found = -1;
-        for (let k = 1; k <= Math.min(MAX_RUN, live.length); k++) {
-          sum += live[live.length - k]!.values[column.index]!;
-          if (k >= 2 && Math.abs(sum - value) <= 0.5 * k + 0.5) {
-            found = k;
-            break;
-          }
-        }
-        if (found > 0) {
-          const parts = live.splice(live.length - found, found);
-          runs.push({ table: tableIndex, column: column.index, total: row.id, parts: parts.map((part) => part.id) });
-        }
-      }
-      live.push(row);
-    }
-  }
-  return runs;
+  return table.columns.flatMap(({ index: column }) =>
+    totalRuns(table, column).map((run) => ({ table: tableIndex, column, total: table.rows[run.total]!.id, parts: run.parts.map((part) => table.rows[part]!.id) })),
+  );
 }
 
 /**
@@ -312,6 +288,8 @@ export async function readAnswerKeys(files: string[]): Promise<AnswerKey> {
 /**
  * Stage 1's view of the pages the note readers use: page kinds from analysis.json, and for native
  * pages their `pdftotext -layout` text from source.pdf (analysis.json keeps only 200 characters).
+ * Where the PDF was not kept, pagetext.json may give the same text by page number, as the evidence
+ * a run delivers does.
  */
 async function replayAnalysis(dir: string): Promise<DocumentAnalysis | null> {
   const saved = await readJson<{ pageCount: number; ms: number; pages: Array<Omit<PageAnalysis, 'text' | 'overlay'> & { head?: string }> }>(path.join(dir, 'analysis.json'));
@@ -322,9 +300,10 @@ async function replayAnalysis(dir: string): Promise<DocumentAnalysis | null> {
   } catch {
     texts = [];
   }
+  const stored = (await readJson<Record<string, string>>(path.join(dir, 'pagetext.json'))) ?? {};
   const pages = saved.pages.map(({ head, ...page }) => ({
     ...page,
-    text: page.kind === 'native' ? texts[page.pageNumber - 1] ?? head ?? '' : '',
+    text: page.kind === 'native' ? texts[page.pageNumber - 1] ?? stored[page.pageNumber] ?? head ?? '' : '',
     overlay: '',
   }));
   return { pageCount: saved.pageCount, ms: saved.ms, pages };
@@ -355,6 +334,8 @@ export interface Replayed {
   tables: StatementTable[];
   corrections: Correction[];
   unresolved: Array<{ constraint: string; reason: string }>;
+  /** Statements read but withheld: basis or arithmetic not proven (BA1-BA5). */
+  unproven: Unproven[];
   /** With `reclassify`: the statement pages the run chose and those chosen now ("balance_sheet/unknown:7 ..."). */
   selection?: { saved: string; now: string };
 }
@@ -396,7 +377,9 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
     return native.length ? rereadCells(path.join(dir, 'source.pdf'), analysis, suspect, native, dir, { maxOcrPages: 0 }) : new Map();
   };
   const verified = await verifyStatements(tables, drops, reread);
-  const { values, summaries, corrections, unresolved } = verified;
+  const { summaries, corrections, unresolved } = verified;
+  const proved = proveStatements(classification, pages, { periodEnded: options.periodEnded ?? null }, analysis, verified);
+  const values = proved.values;
   const notes = classification ? readNotes(classification.notes, pages, analysis, verified.tables, values, drops) : [];
   const periods = buildPeriods([...values, ...notes], () => null, droppedItemKeys(drops));
   const diagnosis = diagnoseFiling({
@@ -407,7 +390,7 @@ export async function replayFiling(dir: string, options: ReplayOptions = {}): Pr
     drops,
   });
   const selection = options.reclassify ? { saved: statementPages(saved), now: statementPages(classification) } : undefined;
-  return { values, notes, summaries, drops, periods, tables: verified.tables, corrections, unresolved, diagnosis, ...(selection ? { selection } : {}) };
+  return { values, notes, summaries, drops, periods, tables: verified.tables, corrections, unresolved, diagnosis, unproven: proved.unproven, ...(selection ? { selection } : {}) };
 }
 
 function statementPages(classification: Classification | null): string {
@@ -456,12 +439,10 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
 
   let runs = 0;
   let unconfirmed = 0;
-  let mirrorMismatches = 0;
   const failures: CrossColumnFailure[] = [];
   for (const [index, table] of tables.entries()) {
     const found = a1Runs(table, index);
     runs += found.length;
-    mirrorMismatches += mirrorMismatch(table, found);
     failures.push(...crossColumnFailures(table, found, index));
     unconfirmed += unconfirmedTotals(table).length;
   }
@@ -505,7 +486,7 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
     ratios,
     runtime,
     empty: counts.empty,
-    a1: { runs, unconfirmedTotals: unconfirmed, crossColumnFailures: failures.filter((failure) => !failure.confirmedOtherwise).length, mirrorMismatches },
+    a1: { runs, unconfirmedTotals: unconfirmed, crossColumnFailures: failures.filter((failure) => !failure.confirmedOtherwise).length },
     score: answers[meta.url] ? scorePeriods(periods, answers[meta.url]!) : null,
     recorded: {
       values: recordedValidation?.values.length ?? null,
@@ -518,13 +499,6 @@ export async function measureFiling(filing: FilingDir, answers: AnswerKey, optio
     corrections: replayed.corrections,
     unresolved: replayed.unresolved,
   };
-}
-
-/** Cells the recorded runs confirm that confirmTotals does not, or the reverse. */
-function mirrorMismatch(table: StatementTable, runs: A1Run[]): number {
-  const mine = new Set(runs.flatMap((run) => [run.total, ...run.parts].map((row) => `${row}:${run.column}`)));
-  const theirs = new Set([...confirmTotals(table)].flatMap(([row, columns]) => [...columns.keys()].map((column) => `${row}:${column}`)));
-  return [...mine].filter((cell) => !theirs.has(cell)).length + [...theirs].filter((cell) => !mine.has(cell)).length;
 }
 
 const RULES = ['A1', 'I1', 'I2', 'B4', 'B5', 'F4', 'F5', 'X1', 'X2', 'E1', 'V5', 'V6', 'R5', 'negative', 'other'];
@@ -555,7 +529,7 @@ function report(metrics: FilingMetrics[]): string {
   lines.push('', 'vs.run: figures delivered now (statements and notes) less those the run itself recorded in validation.json.');
   lines.push(`drops by rule: ${Object.entries(drops).map(([rule, count]) => `${rule} ${count}`).join(', ') || 'none'}`);
   lines.push(`delivered figures carrying each check: ${Object.entries(checks).sort().map(([family, count]) => `${family} ${count}`).join(', ')}`);
-  lines.push(`unchecked on OCR pages (V5 should make this 0): ${sum((item) => item.uncheckedOcr)}; A1 mirror mismatches (must be 0): ${sum((item) => item.a1.mirrorMismatches)}`);
+  lines.push(`unchecked on OCR pages (V5 should make this 0): ${sum((item) => item.uncheckedOcr)}`);
   for (const item of scored) {
     for (const wrong of item.score!.wrong) lines.push(`  WRONG ${item.id} ${wrong}`);
     for (const missing of item.score!.missing) lines.push(`  missing ${item.id} ${missing}`);

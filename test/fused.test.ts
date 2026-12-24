@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rebuildFromText } from '../src/pipeline/fused.js';
+import { rebuildFromText, settleCaptions } from '../src/pipeline/fused.js';
 import { buildStatementTable, parseFigure, type StatementRow } from '../src/pipeline/normalize.js';
 import type { PageTables, TableCell } from '../src/pipeline/tables.js';
 
@@ -249,5 +249,28 @@ describe('rule R4b on a scanned page: a fused row split from its own cells (ASHT
 
   it('never splits from the cells alone on a page read from its text layer', () => {
     expect(build('docling-pdf').map((item) => item.id)).toEqual(['p27.r1', 'p27.r2', 'p27.r3', 'p27.r4', 'p27.r5', 'p27.r6', 'p27.r7']);
+  });
+});
+
+describe('a row whose caption is printed on another line (R10)', () => {
+  const page = () => [
+    '  Employees\u2019 retirement benefit        5       250,134     219,704',
+    '  Lease liabilities                    6        54,762      62,304',
+    '  Long term financing                          580,132     241,391',
+    '  Advances, prepayments and',
+    '     other receivables                         111,222     333,444',
+    '                                               996,250     856,843      Chief Executive',
+  ].join('\n');
+
+  it('takes the caption printed beside its figures', () => {
+    const rows = [row('p1.r1', 'Lease liabilities', ['250,134', '219,704']), row('p1.r2', 'Long term financing', ['54,762', '62,304'])].map((item) => ({ ...item, page: 1 }));
+    settleCaptions(rows, page);
+    expect(rows.map((item) => item.label)).toEqual(['Employees\u2019 retirement benefit', 'Lease liabilities']);
+  });
+
+  it('leaves a wrapped caption, an uncaptioned total and a scanned row as they are', () => {
+    const rows = [row('p1.r1', 'Advances, prepayments and other receivables', ['111,222', '333,444']), row('p1.r2', '', ['996,250', '856,843']), row('p1.r3', 'Lease liabilities', ['250,134', '219,704'])].map((item) => ({ ...item, page: 1 }));
+    rows[2]!.ocr = true;
+    expect(settleCaptions(rows, page)).toEqual([]);
   });
 });

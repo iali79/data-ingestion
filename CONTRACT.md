@@ -5,7 +5,7 @@ the API validates every field again on its side — unknown fields are dropped, 
 lists, and anything outside the limits below is rejected.
 
 Current versions: `schemaVersion` **2** for financial statements and **1** for corporate-action
-notices; `extractorVersion` **12**.
+notices; `extractorVersion` **14**.
 
 ## Authentication
 
@@ -53,6 +53,12 @@ response body is wrapped in `data`:
   (`income_statement`, `balance_sheet`, `cash_flow`), 1 to 6 ascending page numbers and optionally
   a basis. The key is absent when there are no hints. The extractor uses them only when every part
   is well-formed for the document (RULEBOOK.md H0 to H3).
+- A `financial_statement` context may also carry `fiscalYearEnd`: the company's financial year-end as
+  `"MM-DD"` (`"06-30"`). Optional; absent or malformed, the extractor behaves as before. It dates interim
+  columns only where the balance sheet cannot give the year-end (RULEBOOK.md C13).
+- When `periodEnded` cannot be real (a year outside 2000 to next year, or a date that is not a calendar
+  day) the extractor reads the filing's period as unknown, invents none, and reports it in `log.flags`
+  (RULEBOOK.md C14). The server should correct its own record.
 
 ## 2. Submit a result — `POST /api/v1/internal/extraction/results`
 
