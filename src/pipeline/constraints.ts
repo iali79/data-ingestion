@@ -41,6 +41,19 @@ const PRE_LEVY = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|pe
 const PBT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period|quarter))?(?: -)? before (?:income )?tax(?:ation)?$`, 'u');
 const PAT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?|for the (?:year|period|quarter))$`, 'u');
 const CLAIMS_TOTAL = /^total (?:equity|capital) and liabilities$|^total liabilities and (?:equity|capital)$/u;
+
+/**
+ * The claims side's grand total where the page prints it without a caption (JDWS): the last line of
+ * that side, when it is the total assets figure in every column. A last line that is not says
+ * nothing, since it can be a section's subtotal.
+ */
+function uncaptionedClaimsTotal(table: StatementTable, assets: { table: number; row: string }): StatementRow | undefined {
+  const placed = placeRows(table.rows);
+  const last = table.rows.findLast((row) => placed.get(row.id)?.side === 'claims' && row.values.some((value) => value !== null));
+  const total = table.rows.find((row) => row.id === assets.row);
+  if (!last || !total || last === total || normalizeLabel(last.label)) return undefined;
+  return last.values.every((value, column) => value !== null && value === total.values[column]) ? last : undefined;
+}
 const LEVY_RULE = LABEL_RULES.income.find((rule) => rule.item === 'levies')!;
 
 export function buildConstraints(tables: StatementTable[], values: ReportedValue[]): Constraint[] {
@@ -580,7 +593,7 @@ function identities(context: Context): Constraint[] {
       if (assets) {
         for (const [index, table] of context.tables.entries()) {
           if (table.statementType !== 'balance_sheet' || table.basis !== basis) continue;
-          const claims = table.rows.find((row) => CLAIMS_TOTAL.test(normalizeLabel(row.label)));
+          const claims = table.rows.find((row) => CLAIMS_TOTAL.test(normalizeLabel(row.label))) ?? uncaptionedClaimsTotal(table, assets.cell!);
           const column = index === assets.cell!.table ? assets.cell!.column : table.columns.find((item) => item.periodEnd === periodEnd && item.months === 0)?.index;
           if (!claims || column === undefined || !isPrinted(claims, column)) continue;
           const terms: Term[] = [t('total_assets', 1), { cell: { table: index, row: claims.id, column }, sign: -1, scale: table.unitScale }];

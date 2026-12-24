@@ -577,3 +577,35 @@ describe('group and company income statements that print the same figures (BA2)'
     expect(reasons(sets(['500', '400'], ['1,200', '1,000'], 1))).toContain('income|unconsolidated');
   });
 });
+
+describe('grand totals printed without captions, claims first (B5)', () => {
+  const sheet = (claims: string[]) => [
+    table('balance_sheet', 'unknown', [
+      row('e1', 'Share capital', ['700', '550'], ['EQUITY AND LIABILITIES', 'SHARE CAPITAL AND RESERVES']),
+      row('e2', '', ['700', '550']),
+      row('l1', 'Trade and other payables', ['400', '350'], ['CURRENT LIABILITIES']),
+      row('l2', '', ['400', '350']),
+      row('l3', 'Liabilities classified as held for sale', ['100', '100']),
+      row('l4', '', claims),
+      row('a1', 'Property, plant and equipment', ['700', '600'], ['ASSETS', 'NON-CURRENT ASSETS']),
+      row('a2', 'Trade debts', ['500', '400'], ['CURRENT ASSETS']),
+      row('a3', '', ['1,200', '1,000']),
+    ], []),
+  ];
+
+  it('proves the sheet when the last claims line is total assets in every column', () => {
+    expect(prove(sheet(['1,200', '1,000'])).kept).toEqual(new Set(['balance|unknown']));
+  });
+
+  it('proves nothing when it differs in one column', () => {
+    expect(prove(sheet(['1,200', '1,001'])).kept).toEqual(new Set());
+  });
+});
+
+it("reads an insurer's net cash from all activities, a quarter's profit and a caption with a lost space", () => {
+  const item = (kind: Statement, label: string) => matchRows(kind, [row('r', label, ['5', '4'])]).matches.flatMap((match) => match.items);
+  expect(item('cash_flow', 'Net cash (used in) / generated from all activities')).toEqual(['net_change_in_cash']);
+  expect(item('income', 'Profit for the quarter')).toEqual(['profit_after_tax']);
+  expect(item('income', 'Profit beforeTaxation')).toEqual(['profit_before_tax']);
+  expect(item('income', 'General and administration expenses')).toEqual(['admin_expenses']);
+});

@@ -156,6 +156,20 @@ describe('column headers printed above the table (C11)', () => {
     expect(statement.columns.map((column) => `${column.periodEnd}/${column.months}/${column.kept}`)).toEqual(['2027-03-31/6/true', '2026-03-31/6/true', '2027-03-31/3/true', '2026-03-31/3/true']);
   });
 
+  it('shares two lengths over four dated columns only when the dates repeat under them', () => {
+    const table: PageTable = {
+      bbox: [40, 104, 470, 400],
+      rows: 3,
+      cols: 5,
+      cells: [cell(0, 1, 'Rupees', { columnHeader: true }), cell(1, 0, 'Sales'), cell(1, 1, '9,100'), cell(1, 2, '8,400'), cell(1, 3, '4,700'), cell(1, 4, '4,100'), cell(2, 0, 'Cost of sales'), cell(2, 1, '(7,000)'), cell(2, 2, '(6,600)'), cell(2, 3, '(3,500)'), cell(2, 4, '(3,300)')],
+    };
+    const columns = (dates: string) =>
+      buildStatementTable({ statementType: 'income_statement', basis: 'unknown', pages: [4] }, onePage([text('STATEMENT OF PROFIT OR LOSS', [40, 40, 300, 60], 'section_header'), text('Nine months ended Three months ended', [250, 76, 450, 84]), text(dates, [170, 92, 460, 100])], [table]), { periodEnded: '2027-06-30', yearEndMonthDay: '-09-30' })
+        .columns.map((column) => `${column.periodEnd}/${column.months}/${column.kept}`);
+    expect(columns('Note 30-Jun-27 30-Jun-26 30-Jun-27 30-Jun-26')).toEqual(['2027-06-30/9/true', '2026-06-30/9/true', '2027-06-30/3/true', '2026-06-30/3/true']);
+    expect(columns('Note 30-Jun-27 30-Jun-26 30-Jun-25 30-Jun-24').some((column) => column.includes('/3/'))).toBe(false);
+  });
+
   it('reads past the note column\'s "Note" printed just left of the values on the line of years', () => {
     const statement = build([title, dating, text('Quarter ended March 31,', [400, 90, 540, 98]), text('Note', [330, 104, 350, 112]), text('2027', [415, 104, 435, 112]), text('2026', [500, 104, 520, 112])]);
     expect(statement.columns.map((column) => column.periodEnd)).toEqual(['2027-03-31', '2026-03-31']);

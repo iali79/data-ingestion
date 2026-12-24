@@ -157,7 +157,7 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('debt_repaid', /^repayments? of (?:(?:principal portion(?: of)? )?long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)/u, { section: 'financing', not: /lease/u }),
     rule('debt_issued', /^(?:proceeds from |long[- ]term )?(?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?) (?:obtained|received|availed|drawn)$|^proceeds from (?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)$/u, { section: 'financing' }),
     rule('cash_from_financing', sectionTotal('financing')),
-    rule('net_change_in_cash', /^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:increase|decrease)\)?)?|change) in cash and cash equivalents(?: during the (?:year|period|quarter))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u),
+    rule('net_change_in_cash', /^net cash (?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)+ ?(?:from )?all activities$|^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:increase|decrease)\)?)?|change) in cash and cash equivalents(?: during the (?:year|period|quarter))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u),
     rule('fx_adjustments', /^(?:net )?(?:foreign )?exchange (?:differences?|gain|loss)(?: on cash and cash equivalents)?$|^effects? of exchange rate changes|^exchange differences on translation of foreign operations$/u, { outside: true }),
     rule('cash_at_beginning', /^cash and cash equivalents at (?:the )?beginning(?: of the(?: (?:year|period|quarter))?)?$|^opening cash and cash equivalents$/u),
     rule('cash_at_end', /^cash and cash equivalents at (?:the )?end(?: of the(?: (?:year|period|quarter))?)?$|^closing cash and cash equivalents$/u),

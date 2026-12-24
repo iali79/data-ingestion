@@ -6,6 +6,7 @@ import { linesAboveFigures, printedUnit, unitFromShareCapital } from './units.js
 import type { SelectedStatement } from './classify.js';
 import type { PageTable, PageTables } from './tables.js';
 import { printedTogether, rebuildFromText, settleCaptions } from './fused.js';
+import { placeRows } from './labels.js';
 
 /**
  * Stage 5a -- a statement's table(s) as rows and dated value columns.
@@ -323,8 +324,9 @@ export function buildStatementTable(
  * Rule R8: "Total assets" or "Total liabilities" beside the current items' subtotal, with the total
  * itself uncaptioned on the next row (a caption set a little above its figures: GGL's assets, OGDC's
  * liabilities). Moved down only where the arithmetic settles it in every column: the uncaptioned
- * row is this row plus the uncaptioned non-current subtotal above. Left alone, the subtotal went
- * out as the company's total.
+ * row is this row plus the uncaptioned non-current subtotal above. A subtotal under another heading
+ * is not it: total liabilities plus equity is the grand total below them. Left alone, the current
+ * subtotal went out as the company's total.
  */
 export function settleSlippedTotals(kind: SelectedStatement['statementType'], rows: StatementRow[]): string[] {
   return kind === 'balance_sheet' ? ['assets', 'liabilities'].flatMap((side) => settleSlippedTotal(side, rows)) : [];
@@ -337,7 +339,9 @@ function settleSlippedTotal(side: string, rows: StatementRow[]): string[] {
   const adds = (other: StatementRow) =>
     captioned.values.some((value) => value) &&
     captioned.values.every((value, index) => value !== null && other.values[index] != null && next.values[index] != null && Math.abs(value + other.values[index]! - next.values[index]!) <= 1);
-  if (!rows.slice(0, at).some((row) => !row.label && adds(row))) return [];
+  const placed = placeRows(rows);
+  const nonCurrent = (row: StatementRow) => (placed.get(row.id)?.under ?? `non_current_${side}`) === `non_current_${side}`;
+  if (!rows.slice(0, at).some((row) => !row.label && nonCurrent(row) && adds(row))) return [];
   next.label = captioned.label;
   captioned.label = '';
   return [`"Total ${side}" was printed beside the current ${side} subtotal; moved to the total below it (R8)`];
@@ -456,7 +460,9 @@ function titleAbove(statement: SelectedStatement, pages: PageTables[], pieces: A
  *   value column gives them to the columns left to right, as a header row reads. A line printing
  *   one of them, set over some of the columns ("Six months ended December 31," spanning two
  *   years), gives it to the columns it spans, measured against the lowest line that prints each
- *   column's year as a separate piece of text. Anything else is ignored.
+ *   column's year as a separate piece of text. A line printing fewer lengths than columns ("Nine
+ *   months ended  Three months ended" over four) gives each to an equal run of columns, only when
+ *   the dates below repeat with every run. Anything else is ignored.
  *
  * Every column must get exactly one year and at most one date and one length, or nothing is
  * used. The statement's title and dating line, which start left of the value columns, are not
@@ -483,15 +489,18 @@ function headersAbove(page: PageTables, table: PageTable, count: number): { head
   if (anchors && spacing <= 0) return null;
   // Header text for the value columns starts no further left than one column before the first.
   const limit = anchors ? anchors[0]! - spacing : left + (right - left) * 0.4;
+  // "Note  30-Jun-25  30-Jun-24 ..." read as one line: a header row, though it starts at the note column.
+  const dateRow = (item: (typeof units)[number]) => /^notes?\s/iu.test(item.text.text) && item.units.year.length === count;
+  const dateRows = new Set(units.filter(dateRow).map((item) => item.text));
   // Lines above a line that runs from the left into the value columns (the title) are not
   // headers. The note column's "Note", just left of the values, is not such a line.
   const ceiling = Math.max(
     -Infinity,
-    ...texts.filter((text) => text.bbox[0] < limit && text.bbox[2] > limit + spacing / 2 && !HEADER_WORDS.test(text.text.trim())).map((text) => text.bbox[3]),
+    ...texts.filter((text) => !dateRows.has(text) && text.bbox[0] < limit && text.bbox[2] > limit + spacing / 2 && !HEADER_WORDS.test(text.text.trim())).map((text) => text.bbox[3]),
     ...page.tables.filter((other) => other !== table && other.bbox[3] <= top && other.bbox[2] > left && other.bbox[0] < right).map((other) => other.bbox[3]),
   );
   const parts = Array.from({ length: count }, () => ({ year: [] as string[], date: [] as string[], phrase: [] as string[], order: [] as string[] }));
-  const band = units.filter(({ text }) => text.bbox[0] >= limit && text.bbox[1] >= ceiling).sort((a, b) => a.text.bbox[1] - b.text.bbox[1] || a.text.bbox[0] - b.text.bbox[0]);
+  const band = units.filter(({ text }) => (text.bbox[0] >= limit || dateRows.has(text)) && text.bbox[1] >= ceiling).sort((a, b) => a.text.bbox[1] - b.text.bbox[1] || a.text.bbox[0] - b.text.bbox[0]);
   for (const { text, units: found } of band) {
     const tolerance = spacing / 4;
     const covered = anchors ? anchors.map((x, i) => ({ x, i })).filter(({ x }) => x >= text.bbox[0] - tolerance && x <= text.bbox[2] + tolerance).map(({ i }) => i) : [];
@@ -508,6 +517,16 @@ function headersAbove(page: PageTables, table: PageTable, count: number): { head
         }
       });
     }
+  }
+  const dated = parts.map((part) => [...part.year, ...part.date].join(' '));
+  for (const { units: { phrase } } of band) {
+    const run = count / phrase.length;
+    if (phrase.length < 2 || run < 2 || !Number.isInteger(run) || parts.some((part) => part.phrase.length > 0)) continue;
+    if (new Set(dated.slice(0, run)).size !== run || !dated.every((date, i) => date !== '' && date === dated[i % run])) continue;
+    parts.forEach((part, i) => {
+      part.phrase.push(phrase[Math.floor(i / run)]!);
+      part.order.unshift(phrase[Math.floor(i / run)]!);
+    });
   }
   if (!parts.every((part) => part.year.length === 1 && new Set(part.date).size <= 1 && new Set(part.phrase).size <= 1)) return null;
   return { headers: parts.map((part) => [...new Set(part.order)].join(' ')), source: 'lines' };

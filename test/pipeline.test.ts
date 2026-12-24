@@ -668,6 +668,13 @@ describe('validation', () => {
     liabilities[2]!.label = 'TOTAL LIABILITIES';
     settleSlippedTotals('balance_sheet', liabilities);
     expect(liabilities.map((item) => item.label)).toEqual(['', 'Cash and bank balances', '', 'TOTAL LIABILITIES']);
+    // Equity plus total liabilities is the grand total: the caption is where it belongs.
+    const right = slipped();
+    right[0]!.headings = ['SHARE CAPITAL AND RESERVES'];
+    right[1]!.headings = ['CURRENT LIABILITIES'];
+    right[2]!.label = 'TOTAL LIABILITIES';
+    settleSlippedTotals('balance_sheet', right);
+    expect(right[2]!.label).toBe('TOTAL LIABILITIES');
   });
 
   it('delivers nothing from a row with two figures in one cell (R9)', () => {

@@ -709,6 +709,17 @@ export function settleCaptions(rows: StatementRow[], layoutText: (page: number) 
     const beside = lines.slice(Math.max(0, index - 3), index + 3);
     if (theirs.length === 0) {
       if (!row.label) continue;
+      // Not a caption at all: the heading of the section below (or above) this uncaptioned total.
+      const alone = (near: Token[]) => SECTION_HEADING.test(row.label.trim()) && !near.some((token) => GROUPED.test(token.text)) && wordsEqual(words(near.map((token) => token.text).join(' ')), words(row.label));
+      const [above, below] = [lines.slice(Math.max(0, index - 2), index).some(alone), lines.slice(index + 1, index + 3).some(alone)];
+      const following = rows[position + 1];
+      if (above !== below && (above || following)) {
+        const owner = above ? row : following!;
+        owner.headings = above ? [...row.headings, row.label] : [row.label, ...following!.headings];
+        row.label = '';
+        changed.add(row);
+        continue;
+      }
       const owner = beside.find((near) => near !== line && printsBesideFigures(near, row.label));
       // A total whose caption slipped, unless the caption is printed on the lines beside it.
       if (!owner && beside.some((near) => words(near.map((token) => token.text).join(' ')).some((word) => words(row.label).some((mine) => sameWord(word, mine, 'layout'))))) continue;

@@ -339,4 +339,11 @@ describe('a row whose caption is printed on another line (R10)', () => {
     expect(cells('                9,100   8,100')).toEqual([['9,000', '8,000'], ['9,100', '8,100']]);
     expect(cells('                9,100')).toEqual([['9,000', '8,000'], ['9,100', ''], ['', '8,100']]);
   });
+
+  it("moves the next section's heading off an uncaptioned grand total", () => {
+    const rows = [row('p1.r1', 'ASSETS', ['12,000', '10,000']), row('p1.r2', 'Property and equipment', ['7,000', '6,000'], ['NON-CURRENT ASSETS'])];
+    expect(settled(rows, ['                           12,000   10,000', '  ASSETS', '  NON-CURRENT ASSETS', '  Property and equipment    7,000    6,000'])).toEqual([
+      ['', '', '12,000'], ['ASSETS > NON-CURRENT ASSETS', 'Property and equipment', '7,000'],
+    ]);
+  });
 });
