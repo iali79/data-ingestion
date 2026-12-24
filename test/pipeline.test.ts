@@ -425,6 +425,35 @@ describe('table repairs', () => {
     expect(items.a).toBeUndefined();
     expect(items.d).toBe('fx_adjustments');
   });
+
+  it.each([
+    'Effect of movements in exchange rate on cash and cash equivalents',
+    'Exchange (loss) / gain on cash and cash equivalents',
+    'Currency translation difference on cash and cash equivalents',
+    'Net foreign exchange difference on translating cash and bank balances',
+    'Effects of exchange rate changes on cash & cash equivalents',
+  ])('reads "%s" as the exchange line', (label) => {
+    const [match] = matchRows('cash_flow', [row('a', label, ['(75,143)'])]).matches;
+    expect(match?.items).toEqual(['fx_adjustments']);
+  });
+
+  it('does not take cash gained in a merger, or a loss allowance, for the exchange line', () => {
+    const rows = [
+      row('a', 'Acquisition of cash and cash equivalents pursuant to merger', ['25,949,860']),
+      row('b', 'Opening expected credit loss allowance on cash and cash equivalents', ['(12)']),
+      row('c', 'Exchange gain on foreign currency loans', ['40']),
+    ];
+    expect(matchRows('cash_flow', rows).matches).toEqual([]);
+  });
+
+  it('reads opening and closing cash written with an ampersand', () => {
+    const rows = [
+      row('a', 'Net increase in cash & cash equivalents', ['50']),
+      row('b', 'Cash & cash equivalents at the beginning of the period', ['100']),
+      row('c', 'Cash & cash equivalent at the end of the period', ['150']),
+    ];
+    expect(matchRows('cash_flow', rows).matches.map((match) => match.items.join())).toEqual(['net_change_in_cash', 'cash_at_beginning', 'cash_at_end']);
+  });
 });
 
 describe('statement table from a cell grid', () => {
@@ -705,6 +734,25 @@ describe('validation', () => {
     const kept = applyChecks(values, [t], drops);
     expect(kept).toEqual([]);
     expect(drops.map((drop) => drop.reason)).toEqual([expect.stringMatching(/^I1/u)]);
+  });
+
+  it('keeps a net change in cash the three activities prove when opening and closing cash do not agree (F5)', () => {
+    const cash = (financing: string) => {
+      const rows = [
+        row('o', 'Net cash generated from operating activities', ['700']),
+        row('i', 'Net cash used in investing activities', ['(60)']),
+        row('f', 'Net cash used in financing activities', [financing]),
+        row('n', 'Net increase in cash and cash equivalents', ['85']),
+        row('b', 'Cash and cash equivalents at beginning of the period', ['2,049']),
+        // 2,049 + 85 = 2,134, printed 2,143.
+        row('e', 'Cash and cash equivalents at end of the period', ['2,143']),
+      ];
+      const t: StatementTable = { ...table(rows), statementType: 'cash_flow' };
+      return applyChecks(valuesFromMatches('cash_flow', t, matchRows('cash_flow', rows).matches, new Map(), []), [t], []).map((value) => value.key);
+    };
+    expect(cash('(555)')).toEqual(['cash_from_operations', 'cash_from_investing', 'cash_from_financing', 'net_change_in_cash']);
+    // 700 - 60 - 455 is not 85: nothing vouches for the net change either.
+    expect(cash('(455)')).toEqual([]);
   });
 
   it('delivers a tax credit negative and a tax charge positive, whichever sign the filing prints (U3, I2)', () => {

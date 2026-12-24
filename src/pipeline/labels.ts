@@ -52,6 +52,10 @@ export interface Match {
 
 const rule = (item: string, label: RegExp, extra: Omit<LabelRule, 'item' | 'label'> = {}): LabelRule => ({ item, label, ...extra });
 
+/** "gain", "(loss) / gain", "gain / (loss)": filers bracket whichever way they do not expect. */
+const GAIN_LOSS = String.raw`\(?(?:gain|loss)\)?(?: ?\/ ?\(?(?:gain|loss)\)?)?`;
+const CASH_HELD = 'cash (?:and|&) (?:cash equivalents?|bank balances)';
+
 /**
  * "Net cash flow (used in) / generated from operating activities" and the wordings around it: the
  * verb group may name one direction or two, with or without brackets, and "from" may follow
@@ -157,10 +161,10 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('debt_repaid', /^repayments? of (?:(?:principal portion(?: of)? )?long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)/u, { section: 'financing', not: /lease/u }),
     rule('debt_issued', /^(?:proceeds from |long[- ]term )?(?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?) (?:obtained|received|availed|drawn)$|^proceeds from (?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)$/u, { section: 'financing' }),
     rule('cash_from_financing', sectionTotal('financing')),
-    rule('net_change_in_cash', /^net cash (?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)+ ?(?:from )?all activities$|^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:i\p{L}{1,4}crease|decrease)\)?)?|change) in cash and cash equivalents(?: during the (?:year|period|quarter))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u),
-    rule('fx_adjustments', /^(?:net )?(?:foreign )?exchange (?:differences?|gain|loss)(?: on cash and cash equivalents)?$|^effects? of exchange rate changes|^exchange differences on translation of foreign operations$/u, { outside: true }),
-    rule('cash_at_beginning', /^cash and cash equivalents at (?:the )?beginning(?: of the(?: (?:year|period|quarter))?)?$|^opening cash and cash equivalents$/u),
-    rule('cash_at_end', /^cash and cash equivalents at (?:the )?end(?: of the(?: (?:year|period|quarter))?)?$|^closing cash and cash equivalents$/u),
+    rule('net_change_in_cash', /^net cash (?:\(?(?:used in|generated from|inflow|outflow)\)?(?: ?\/ ?)?)+ ?(?:from )?all activities$|^(?:net )?(?:\(?(?:increase|decrease)\)?(?: ?\/ ?\(?(?:i\p{L}{1,4}crease|decrease)\)?)?|change) in cash (?:and|&) cash equivalents?(?: during the (?:year|period|quarter))?(?: \(a ?\+ ?b ?\+ ?c\))?$/u),
+    rule('fx_adjustments', new RegExp(String.raw`^(?:net )?(?:foreign )?exchange (?:differences?|${GAIN_LOSS})(?: on (?:translating )?${CASH_HELD})?$|^e(?:ff|ﬀ)ects? of (?:foreign )?exchange rate changes|^e(?:ff|ﬀ)ects? of (?:movements?|changes?) in (?:foreign )?exchange rates?|^(?:currency|exchange) translation differences? on ${CASH_HELD}$|^exchange differences on translation of foreign operations$`, 'u'), { outside: true }),
+    rule('cash_at_beginning', /^cash (?:and|&) cash equivalents? at (?:the )?beginning(?: of the(?: (?:year|period|quarter))?)?$|^opening cash (?:and|&) cash equivalents?$/u),
+    rule('cash_at_end', /^cash (?:and|&) cash equivalents? at (?:the )?end(?: of the(?: (?:year|period|quarter))?)?$|^closing cash (?:and|&) cash equivalents?$/u),
   ],
 };
 

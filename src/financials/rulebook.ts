@@ -87,7 +87,7 @@ export const RULES: Rule[] = [
   { id: 'B4', stage: 'validate', text: 'Current + non-current assets = total assets.', enforced: 'constraints.ts.' },
   { id: 'B5', stage: 'validate', text: 'Total assets = the printed total equity and liabilities.', enforced: 'constraints.ts.' },
   { id: 'F4', stage: 'validate', text: 'Operating + investing + financing cash flows = net change in cash.', enforced: 'constraints.ts.' },
-  { id: 'F5', stage: 'validate', text: 'Opening cash + net change (+ exchange differences) = closing cash.', enforced: 'constraints.ts.' },
+  { id: 'F5', stage: 'validate', text: 'Opening cash + net change (+ exchange differences) = closing cash. When it fails, a net change that F4 confirms stands and the other cash figures are dropped.', enforced: 'constraints.ts.' },
   { id: 'X1', stage: 'validate', text: 'The cash flow\u2019s profit before tax equals the income statement\u2019s for the same period (a confirmation when it holds; a difference drops nothing, since levies can sit between them).', enforced: 'constraints.ts, advisory.' },
   { id: 'X3', stage: 'validate', text: 'A cash flow that starts from profit after tax starts from the income statement\u2019s.', enforced: 'constraints.ts.' },
   { id: 'X4', stage: 'validate', text: 'The cash flow\u2019s closing cash equals the balance sheet\u2019s cash (or cash less short-term borrowings and overdrafts, whichever the filing uses).', enforced: 'constraints.ts; advisory when neither form holds.' },

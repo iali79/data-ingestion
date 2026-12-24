@@ -195,7 +195,8 @@ function evidence(row: StatementRow, rule?: string): string {
  *   still confirms when it holds exactly; when it fails it drops nothing.
  * - A failed identity or tie drops every figure in it: one of them is wrong and the arithmetic
  *   alone cannot say which (null beats wrong). The repair stage (repair.ts) has already corrected
- *   whatever the arithmetic could prove, so what fails here is what stayed unproven. A failed
+ *   whatever the arithmetic could prove, so what fails here is what stayed unproven. The one
+ *   exception is a net change in cash that F4 confirms, which a failed F5 leaves standing. A failed
  *   table sum (A1) drops nothing directly: a total confirmed elsewhere stands, and the figures
  *   nothing confirms fall to V6.
  * - Taxation and levies may be credits. U3 delivered them as positive expenses; where the
@@ -228,8 +229,11 @@ export function applyChecks(values: ReportedValue[], tables: StatementTable[], d
         if (value && term.magnitude && term.sign === 1 && CREDITABLE.has(value.key) && /^I[24]$/u.test(constraint.rule)) value.value = -Math.abs(value.value);
       }
     } else if (!constraint.advisory && constraint.rule !== 'A1') {
-      inputs.forEach((value) => removed.add(value));
-      drops.push({ item: [...new Set(inputs.map((value) => value.key))].join('/') || constraint.rule, reason: `${constraint.id}: ${constraint.text} does not hold` });
+      // The three activities already account for the net change (F4), so what fails to lead from
+      // opening to closing cash is another line.
+      const doubtful = constraint.rule === 'F5' ? inputs.filter((value) => !value.checks?.includes('F4')) : inputs;
+      doubtful.forEach((value) => removed.add(value));
+      drops.push({ item: [...new Set(doubtful.map((value) => value.key))].join('/') || constraint.rule, reason: `${constraint.id}: ${constraint.text} does not hold` });
     }
   }
 
