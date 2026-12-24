@@ -5,9 +5,9 @@ import {
   MIN_FIGURE_LINES,
   OTHER_TITLE,
   SUMMARY_PAGE,
-  TITLES,
   TITLE_PREFIX,
   basisFrom,
+  statementTitle,
   figureLines,
   headingSegments,
   sideBySideColumns,
@@ -197,6 +197,8 @@ const CONTENTS_HEAD = /^(?:table\s+of\s+)?contents$/iu;
 /** "Notes to the Unconsolidated Condensed Interim Financial Statements": the notes' running head names their basis. */
 const NOTES_BASIS = /^notes\s+to\s+(?:and\s+forming\s+part\s+of\s+)?the\s+(?:(?:condensed|interim)\s+)*(un-?consolidated|separate|standalone|consolidated)\s+(?:(?:condensed|interim)\s+)*financial\s+statements\b/iu;
 const NOTES_HEAD = /^notes\s+to\s+(?:and\s+forming\s+part\s+of\s+)?the\b/iu;
+/** A note's number opening a line ("29.", "30. RECLASSIFICATION"). */
+const NOTE_NUMBER = /^\d{1,2}\.(?:\s|$)/u;
 
 /** A year header ("2025 2024"), as the top of a scanned statement shows it. */
 const YEAR_HEADER = /\b(?:19|20)\d{2}\b[^\n]{0,40}\b(?:19|20)\d{2}\b/u;
@@ -270,9 +272,9 @@ export function classifyPages(document: DocumentAnalysis): Classification {
     const image = page.imageTitle ? headingCandidates(page.imageTitle.normalize('NFKC')) : null;
     const titles = titlesIn([...segments, ...joined, ...(image?.segments ?? []), ...(image?.joined ?? [])], page.kind === 'scanned' || image !== null);
     if (titles.length === 0) titles.push(...titlesIn([undoubled(segments)]));
-    // Under a "Notes to the ... financial statements" running head a statement title is a note's
-    // caption (a Shariah or segment disclosure that restates a few lines), not the statement.
-    const notesAt = segments.findIndex((segment) => NOTES_HEAD.test(stripCompany(segment)));
+    // Under a "Notes to the ... financial statements" running head or a numbered note, a statement title
+    // is a note's caption (a Shariah, segment or reclassification disclosure), not the statement.
+    const notesAt = segments.findIndex((segment) => NOTES_HEAD.test(stripCompany(segment)) || NOTE_NUMBER.test(segment));
     const titleAt = segments.findIndex((segment) => titlesIn([segment], page.kind === 'scanned').length > 0);
     if (titles.length > 0 && notesAt >= 0 && (titleAt < 0 || notesAt < titleAt)) {
       decision.reasons.push(`title "${titles[0]!.text.slice(0, 80)}" under a notes heading: a note's caption`);
@@ -644,18 +646,12 @@ function titlesIn(segments: string[], ocr = false): Array<{ type: StatementType;
     // OCR reads a page border or a smudge before the title as a stray mark ("Z CONDENSED INTERIM ...").
     const unmarked = [...new Set([segment.replace(STRAY_MARKS, ''), ...(ocr ? [segment.replace(OCR_MARKS, ''), segment.replace(LOST_OF, '$1 of ')] : [])])].filter((item) => item !== segment);
     for (const candidate of [segment, ...unmarked, ...afterCompany(segment)]) {
-      const prefix = TITLE_PREFIX.exec(candidate)?.[0] ?? '';
-      const rest = candidate.slice(prefix.length);
-      const match = TITLES.map(([type, title]) => ({ type, found: title.exec(rest) })).find((item) => item.found);
-      const type = match?.type;
-      if (!type || titles.some((title) => title.type === type)) continue;
+      const title = statementTitle(candidate);
+      if (!title || titles.some((item) => item.type === title.type)) continue;
       // A title stands alone on its line or runs into its period ("... as at June 30, 2025");
       // "statement of profit or loss, ..." is the auditor's report listing the statements.
-      if (!TITLE_TAIL.test(rest.slice(match.found![0].length))) continue;
-      // "Statement of Comprehensive Income" alone restates profit for the year; skip it.
-      if (type === 'income_statement' && /comprehensive/iu.test(rest) && !/profit/iu.test(rest)) continue;
-      const word = BASIS_WORD.exec(prefix)?.[1];
-      titles.push({ type, basis: word ? basisFrom(word) : null, text: candidate });
+      if (!TITLE_TAIL.test(title.tail)) continue;
+      titles.push({ type: title.type, basis: title.basis, text: candidate });
       break;
     }
   }

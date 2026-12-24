@@ -39,7 +39,7 @@ export const TITLES: Array<[StatementType, RegExp]> = [
   [
     'income_statement',
     // "&" for "and" ("PROFIT & LOSS ACCOUNT"); "profit or loss statement" is the same title reordered.
-    /^(statement\s+of\s+profit\s+(?:or|and|&)\s+loss|profit\s+(?:or|and|&)\s+loss\s+(?:account|statement)|income\s+statement|statement\s+of\s+income)\b/iu,
+    /^(statement\s+of\s+(?:condensed\s+interim\s+)?profit\s+(?:or|and|&)\s+loss|profit\s+(?:or|and|&)\s+loss\s+(?:account|statement)|income\s+statement|statement\s+of\s+income)\b/iu,
   ],
   // Two title words run together ("FINANCIALPOSITION", "Cashflows") are still the title.
   ['balance_sheet', /^(statement\s+of\s+financial\s*position|balance\s*sheet)\b/iu],
@@ -48,6 +48,9 @@ export const TITLES: Array<[StatementType, RegExp]> = [
 
 /** Words that may precede a title: "Unconsolidated Condensed Interim Statement of ...". */
 export const TITLE_PREFIX = /^(?:(?:un-?consolidated|consolidated|separate|stand-?alone|company\s+only|group|condensed|interim)\s+)*/iu;
+
+/** "Condensed Interim Consolidated Profit or Loss" (POL, BIPL, CENI): a title only behind such a word; alone, a caption. */
+const SHORT_PROFIT_TITLE = /^profit\s+(?:or|and|&)\s+loss\b/iu;
 
 /** Every word a statement's heading uses for its basis; "group" is the consolidated one, "company only" the unconsolidated one. */
 export const BASIS_WORD = /\b(un-?consolidated|separate|stand-?alone|company\s+only|consolidated|group)\b/iu;
@@ -112,17 +115,27 @@ export function findStatementPages(document: ExtractedDocument): StatementPage[]
   return found;
 }
 
+/** The statement a heading line names, the basis word before its name, and what follows the name. */
+export function statementTitle(line: string): { type: StatementType; basis: ConsolidationBasis | null; tail: string } | null {
+  const prefix = TITLE_PREFIX.exec(line)?.[0] ?? '';
+  const rest = line.slice(prefix.length);
+  const patterns: typeof TITLES = prefix ? [...TITLES, ['income_statement', SHORT_PROFIT_TITLE]] : TITLES;
+  for (const [type, title] of patterns) {
+    const found = title.exec(rest);
+    if (!found) continue;
+    // "Statement of Comprehensive Income" alone restates profit for the year; skip it.
+    if (type === 'income_statement' && /comprehensive/iu.test(rest) && !/profit/iu.test(rest)) return null;
+    const word = BASIS_WORD.exec(prefix)?.[1];
+    return { type, basis: word ? basisFrom(word) : null, tail: rest.slice(found[0].length) };
+  }
+  return null;
+}
+
 function titlesOn(segments: string[]): Array<{ type: StatementType; basis: ConsolidationBasis | null }> {
   const titles: Array<{ type: StatementType; basis: ConsolidationBasis | null }> = [];
   for (const segment of segments) {
-    const prefix = TITLE_PREFIX.exec(segment)?.[0] ?? '';
-    const rest = segment.slice(prefix.length);
-    const type = TITLES.find(([, title]) => title.test(rest))?.[0];
-    if (!type || titles.some((title) => title.type === type)) continue;
-    // "Statement of Comprehensive Income" alone restates profit for the year; skip it.
-    if (type === 'income_statement' && /^statement\s+of\s+income/iu.test(rest) === false && /comprehensive/iu.test(rest) && !/profit/iu.test(rest)) continue;
-    const word = BASIS_WORD.exec(prefix)?.[1];
-    titles.push({ type, basis: word ? basisFrom(word) : null });
+    const title = statementTitle(segment);
+    if (title && !titles.some((item) => item.type === title.type)) titles.push({ type: title.type, basis: title.basis });
   }
   return titles;
 }

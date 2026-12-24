@@ -212,6 +212,17 @@ describe("page classifier: the filer's statements and their basis", () => {
     expect(selected([page(1, note)])).toEqual([]);
   });
 
+  it('never reads a statement title under a numbered note as the statement', () => {
+    const note = '29.\n30.\nRECLASSIFICATION\nCorresponding figures have been reclassified as follows:\nCondensed interim statement of profit or loss\n2026 2025\n';
+    expect(selected([page(1, note + income, 'scanned')])).toEqual([]);
+  });
+
+  it('takes a title that leaves out "statement of", but not the bare words', () => {
+    expect(selected([page(1, 'Condensed Interim Consolidated Profit or Loss (Unaudited)\n' + income)])).toEqual(['income_statement/consolidated:1']);
+    expect(selected([page(1, 'Statement of Condensed Interim Profit or Loss\n' + income)])).toEqual(['income_statement/unknown:1']);
+    expect(selected([page(1, 'Profit or loss\n' + income)])).toEqual([]);
+  });
+
   it('reads only its own half of a page shared with a statement of changes in equity whose title wraps', () => {
     const half = (text: string) => text.split('\n').map((line) => `${' '.repeat(60)}${line}`).join('\n');
     const text = `${'Condensed Interim Statement of Changes'.padEnd(60)}Condensed Interim Statement of Cash Flows (Un-audited)\nin Equity (Un-audited)\n${half(cash)}`;

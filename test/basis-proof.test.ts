@@ -489,7 +489,7 @@ describe('what the heading says is read above the first table row (review fixes 
   });
 
   it('does not read "Group" among the column headers of a segment table above the title', () => {
-    const text = ['EXAMPLE BANK LIMITED', '35. SEGMENT DETAILS WITH RESPECT TO BUSINESS ACTIVITIES', '                    Retail Banking        Treasury', '                       Group                Group', 'Profit and loss account', rows('  Net mark-up / return / interest      (122,610,118)    18,257,990'), 'Notes form an integral part of these financial statements.'].join('\n');
+    const text = ['EXAMPLE BANK LIMITED', 'SEGMENT DETAILS WITH RESPECT TO BUSINESS ACTIVITIES', '                    Retail Banking        Treasury', '                       Group                Group', 'Profit and loss account', rows('  Net mark-up / return / interest      (122,610,118)    18,257,990'), 'Notes form an integral part of these financial statements.'].join('\n');
     const [statement] = classifyPages(analyse([page(1, text)])).statements;
     expect(statement).toMatchObject({ basis: 'unknown', signals: [] });
   });
