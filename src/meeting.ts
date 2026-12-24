@@ -6,6 +6,7 @@
  *    2026 at 03:30 p.m. ... to consider the Annual accounts for period ended on June 30, 2026"
  *   "... is scheduled on 30th September 2026 at 03:00 pm. Inter-alia to consider financial accounts"
  *   "... will be held at 12:30 PM on September 30, 2026(Wednesday) ..."
+ *   "... will be held on 2026-12-28 at 13:00, at Registered Address" (the form PSX fills in itself)
  *   "... will be held on 28-09-2026 at 12:30 Hrs ... to consider the business other than financial results"
  * So the parser finds that sentence (the Board, then "held"/"scheduled"/"convened"), reads the
  * first date in it, a time beside it, and what the meeting is "to consider".
@@ -28,7 +29,8 @@ export interface MeetingCandidate {
 
 const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const ORD = '(?:st|nd|rd|th)?';
+// Tesseract reads a raised "th" as marks: SASML's "30th December 2026" came out "30'* December 2026".
+const ORD = `(?:st|nd|rd|th|['"’‘“”*°º]{1,3})?`;
 
 /** A notice titled as a board meeting. Only these are read for a meeting. */
 export function isBoardMeetingTitle(title: string): boolean {
@@ -51,7 +53,7 @@ interface FoundDate {
   date: string;
 }
 
-/** Every date in `text`, in order: named-month either way round, or numeric day-first. */
+/** Every date in `text`, in order: named-month either way round, numeric day-first, or year first. */
 export function findDates(text: string): FoundDate[] {
   const out: FoundDate[] = [];
   const push = (m: RegExpExecArray, date: string | null) => {
@@ -62,6 +64,8 @@ export function findDates(text: string): FoundDate[] {
     [new RegExp(`\\b(\\d{1,2})${ORD}\\s*(?:of\\s+)?${MONTH}\\.?,?\\s*(\\d{4})`, 'giu'), (m) => iso(Number(m[3]), monthIndex(m[2] ?? ''), Number(m[1]))],
     // September 30, 2026 / September 29,2026 / June 30th, 2026
     [new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})${ORD},?\\s*(\\d{4})`, 'giu'), (m) => iso(Number(m[3]), monthIndex(m[1] ?? ''), Number(m[2]))],
+    // 2026-12-28
+    [/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/gu, (m) => iso(Number(m[1]), Number(m[2]) - 1, Number(m[3]))],
     // 28-09-2026, 28/09/2026, 28.09.2026 (day first)
     [/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b/gu, (m) => iso(Number(m[3]), Number(m[2]) - 1, Number(m[1]))],
   ];
@@ -130,7 +134,9 @@ export function parseBoardMeeting(rawText: string): MeetingCandidate | null {
   const anchor = /\b(?:meeting\s+of\s+(?:the\s+)?board|board\s+(?:of\s+directors\s+)?meeting|board\s+of\s+directors)\b.{0,220}?\b(?:will\s+be\s+held|shall\s+be\s+held|is\s+(?:being\s+)?(?:scheduled|convened|going\s+to\s+be\s+held)|has\s+been\s+(?:scheduled|convened)|scheduled\s+(?:to\s+be\s+held\s+)?(?:on|at)|to\s+be\s+held|will\s+meet|will\s+take\s+place)\b/iu.exec(text);
   if (!anchor) return null;
   const sentence = text.slice(anchor.index, anchor.index + anchor[0].length + 260);
-  const verbEnd = anchor[0].length;
+  // A moved meeting names its old date first: "was scheduled on 2026-12-14 at 11:00 ... has been rescheduled on 2026-12-14 at 16:00".
+  const moved = /\bre-?scheduled\s+(?:on|to|for)\b/iu.exec(sentence);
+  const verbEnd = moved ? moved.index + moved[0].length : anchor[0].length;
   const dates = findDates(sentence).filter((d) => d.at >= verbEnd - 5);
   const first = dates[0];
   if (!first) return null;
