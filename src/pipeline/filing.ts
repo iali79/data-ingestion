@@ -12,10 +12,11 @@ import { readFiscalYearEnd, readTaskPeriod } from './period.js';
 import { subsetPages } from './subset.js';
 import { extractTables, wordReadings, type PageTables, type TableExtraction } from './tables.js';
 import { applyChecks, confirmTotals, valuesFromMatches, type Drop } from './validate.js';
-import { buildConstraints, ratioProblems } from './constraints.js';
+import { buildConstraints, ratioProblems, sharedFigures } from './constraints.js';
 import { cellKey, cellValue, residual, type CellRef, type Correction, type Reading } from './constraint-types.js';
 import { applyCorrections, repairCells, type RepairResult } from './repair.js';
 import { rereadCells } from './reread.js';
+import { settleUnits } from './units.js';
 import type { ProofTable } from './equity.js';
 import { proveFiling, type ProofResult, type Unproven } from './proof.js';
 
@@ -252,6 +253,8 @@ export function buildStatements(
     out.push(table);
   }
   inheritUnits(out);
+  const { values } = matchStatements(out, []);
+  settleUnits(out, values, sharedFigures(out, values));
   return out;
 }
 

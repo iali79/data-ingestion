@@ -1,4 +1,6 @@
+import type { ReportedValue } from '../financials/derive.js';
 import { unitFromHeaders, unitFromText } from '../financials/conventions.js';
+import type { StatementTable } from './normalize.js';
 
 /**
  * Rule U1: what one printed figure of a statement is worth in rupees. Read from the page, then
@@ -68,4 +70,54 @@ export function unitFromShareCapital(rows: Array<{ label: string; headings: stri
     }
   }
   return found.size === 1 ? [...found][0]! : null;
+}
+
+/** No ordinary share listed on PSX has fewer in issue: the smallest company has 800,000. */
+const FEWEST_SHARES = 500_000;
+const USUAL_PAR = 10;
+/** Below this the EPS's own rounding leaves the share count too loose to say anything. */
+const LEAST_EPS = 0.05;
+/** Two statements printing the same small number is chance. */
+const TELLING_DIGITS = 1_000;
+
+/** A figure two statements of one filing both print: the profit a cash flow starts from, the closing cash. */
+export interface SharedFigure {
+  tables: [number, number];
+  printed: [number, number];
+}
+
+/**
+ * Rules U6 and U7: a heading of plain "Rupees" over figures in thousands. The figures' own sizes
+ * give it away: profit over earnings per share is a share count no listed company has (U6), and
+ * two statements printing the same digits for one figure are in one unit (U7).
+ */
+export function settleUnits(tables: StatementTable[], values: ReportedValue[], shared: SharedFigure[]): void {
+  const inThousands = (index: number, why: string) => {
+    const table = tables[index]!;
+    table.problems.push(`the page prints x${table.unitScale}, but ${why}: read as x1000`);
+    table.unitScale = 1_000;
+  };
+  const counts = tables.map((table, index) => (table.unitScale === 1 ? impliedShares(values.filter((value) => value.cell?.table === index)) : []));
+  const tooFew = (index: number) => counts[index]!.length > 0 && counts[index]!.every(([, high]) => high < FEWEST_SHARES);
+  for (const [index, table] of tables.entries()) {
+    if (!tooFew(index)) continue;
+    const capital = values.filter((value) => value.key === 'share_capital' && value.basis === table.basis && tables[value.cell!.table]!.unitScale === 1);
+    if (counts[index]!.some(([low, high]) => capital.some(({ value }) => value / USUAL_PAR >= low && value / USUAL_PAR <= high))) inThousands(index, 'its profit over its earnings per share is fewer shares than any listed company has, and the paid-up capital agrees (U6)');
+  }
+  // A unit settled for one statement can settle the next: income statement, cash flow, balance sheet.
+  for (let pass = 0; pass < 2; pass++) {
+    for (const { tables: pair, printed } of shared) {
+      if (Math.abs(printed[0]) < TELLING_DIGITS || Math.abs(printed[0]) !== Math.abs(printed[1])) continue;
+      const [plain, scaled] = tables[pair[0]]!.unitScale === 1 ? pair : [pair[1], pair[0]];
+      if (tables[plain]!.unitScale === 1 && tables[scaled]!.unitScale === 1_000) inThousands(plain, `it prints a figure of the ${tables[scaled]!.statementType.replace('_', ' ')} digit for digit (U7)`);
+    }
+  }
+}
+
+/** The share counts profit over earnings per share allows, column by column. */
+function impliedShares(values: ReportedValue[]): Array<[low: number, high: number]> {
+  return values.filter((value) => value.key === 'eps_basic' && Math.abs(value.value) >= LEAST_EPS).flatMap((eps): Array<[number, number]> => {
+    const profit = values.find((value) => value.key === 'profit_after_tax' && value.periodEnd === eps.periodEnd && value.months === eps.months);
+    return profit?.value ? [[Math.abs(profit.value) / (Math.abs(eps.value) + 0.005), Math.abs(profit.value) / (Math.abs(eps.value) - 0.005)]] : [];
+  });
 }

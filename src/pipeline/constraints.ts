@@ -1,4 +1,5 @@
 import type { Statement } from '../financials/definitions.js';
+import type { SharedFigure } from './units.js';
 import type { Figures, PeriodFigures, ReportedValue } from '../financials/derive.js';
 import { EXPENSES, PER_SHARE } from '../financials/conventions.js';
 import { holds, residual, type CellRef, type Constraint, type Term } from './constraint-types.js';
@@ -796,7 +797,7 @@ function operatingIdentity(context: Context, group: Map<string, ReportedValue>):
  * The profit line the cash flow starts from: the first row in (or before) its operating section
  * whose label is a profit before or after tax, not "profit before working capital changes".
  */
-function cashFlowStart(table: StatementTable): StatementRow | undefined {
+export function cashFlowStart(table: StatementTable): StatementRow | undefined {
   const placed = placeRows(table.rows);
   for (const row of table.rows) {
     const section = placed.get(row.id)?.section;
@@ -807,6 +808,28 @@ function cashFlowStart(table: StatementTable): StatementRow | undefined {
     if (PRE_LEVY.test(label) || PBT_LABEL.test(label) || PAT_LABEL.test(label)) return row;
   }
   return undefined;
+}
+
+/** The figures the cash flow repeats from the filing's other statements: the profit it starts from and its closing cash. */
+export function sharedFigures(tables: StatementTable[], values: ReportedValue[]): SharedFigure[] {
+  const printed = (value: ReportedValue) => value.value / tables[value.cell!.table]!.unitScale;
+  const pair = (a: ReportedValue, b: ReportedValue): SharedFigure => ({ tables: [a.cell!.table, b.cell!.table], printed: [printed(a), printed(b)] });
+  const placed = values.filter((value) => value.cell);
+  const out: SharedFigure[] = [];
+  for (const end of placed.filter((value) => value.key === 'cash_at_end')) {
+    for (const cash of placed) if (cash.key === 'cash_and_equivalents' && cash.basis === end.basis && cash.periodEnd === end.periodEnd) out.push(pair(end, cash));
+  }
+  for (const [index, table] of tables.entries()) {
+    const start = table.statementType === 'cash_flow' ? cashFlowStart(table) : undefined;
+    if (!start) continue;
+    for (const column of table.columns) for (const profit of placed) {
+      const cell = start.values[column.index];
+      if (cell && /^profit_(?:before|after)_tax$/u.test(profit.key) && profit.basis === table.basis && profit.periodEnd === column.periodEnd && profit.months === column.months) {
+        out.push({ tables: [index, profit.cell!.table], printed: [cell, printed(profit)] });
+      }
+    }
+  }
+  return out;
 }
 
 function ties(context: Context): Constraint[] {

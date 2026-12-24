@@ -140,7 +140,7 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('total_current_assets', /^total current assets$/u, { side: 'assets' }),
     rule('total_non_current_assets', /^total non[- ]?current assets$/u, { side: 'assets' }),
     rule('total_assets', /^total assets$/u),
-    rule('share_capital', /^(?:issued,? subscribed and paid[- ]up (?:share )?capital|share capital|paid[- ]up (?:share )?capital)$/u, { side: 'claims' }),
+    rule('share_capital', /^(?:issued,? subscribed and paid[- ]up (?:share )?capital|(?:issued )?share capital|paid[- ]up (?:share )?capital)$/u, { side: 'claims' }),
     rule('additional_paid_in_capital', /^share premium(?: account| reserve)?$/u, { side: 'claims' }),
     rule('retained_earnings', /^(?:unappropriated profits?|accumulated (?:profit|loss)(?:es)?|retained earnings)(?: \/ \(?(?:accumulated loss(?:es)?|unappropriated profit)\)?)?$|^\(?accumulated loss(?:es)?\)? \/ unappropriated profit$/u, { side: 'claims' }),
     rule('reserves', /^reserves$/u, { side: 'claims' }),
