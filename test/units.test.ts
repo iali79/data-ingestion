@@ -78,7 +78,7 @@ describe('a statement whose unit nothing gives (U5)', () => {
   });
 });
 
-describe('plain "Rupees" printed over figures in thousands (U6-U10)', () => {
+describe('plain "Rupees" printed over figures in thousands (U6-U11)', () => {
   const cell = (row: number, col: number, text: string): TableCell => ({ row, col, rowSpan: 1, colSpan: 1, text, columnHeader: row === 0, rowHeader: false }) as TableCell;
   const page = (pageNumber: number, title: string, unit: string, lines: string[][]): PageTables => ({
     pageNumber, method: 'docling-pdf', width: 600, height: 800,
@@ -110,6 +110,8 @@ describe('plain "Rupees" printed over figures in thousands (U6-U10)', () => {
     // 87,750,000 at Rs 10 a share is 8,775,000 shares.
     expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], { ...inRupees, listedShares: 8_775_000 })).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
     expect(read(thousands, '87,750,000', ['(0.91)', '(0.96)'], inRupees)).toEqual([['balance_sheet', 1_000], ['income_statement', 1_000], ['cash_flow', 1_000]]);
+    // Three shares apart from the count listed.
+    expect(read(thousands, '87,750,030', ['0', '0'], { ...inRupees, listedShares: 8_775_000 })[0]).toEqual(['balance_sheet', 1]);
   });
 
   it('or by a share count far above the listed one, when shares were issued since (U9)', () => {
@@ -124,6 +126,14 @@ describe('plain "Rupees" printed over figures in thousands (U6-U10)', () => {
 
   it('settles a balance sheet alone, whose capital gives the share count of the income statement in thousands (U10)', () => {
     expect(read(['Rupees', "Rupees in '000", "Rupees in '000"], '87,750', ['(0.91)', '(0.96)'], { closingCash: ['1,111', '1,222'] })).toEqual([['balance_sheet', 1_000], ['income_statement', 1_000], ['cash_flow', 1_000]]);
+  });
+
+  it('reads a statement that prints no unit in the one near the listed share count, and its income statement with it (U11)', () => {
+    // 5,250,400,000 at Rs 10 is 525 million shares, and so is 8,400,640,000 over 16.00; 640 million are listed today.
+    const filing = { loss: ['8,400,640', '8,000,000'], closingCash: ['1,111,000', '1,222,000'] };
+    expect(read(['', 'Rupees', ''], '5,250,400', ['16.00', '15.24'], { ...filing, listedShares: 640_000_000 })).toEqual([['balance_sheet', 1_000], ['income_statement', 1_000], ['cash_flow', 1_000]]);
+    // Fifty times the shares since is as likely growth as a missing unit: nothing is settled.
+    expect(read(['', 'Rupees', ''], '5,250,400', ['16.00', '15.24'], { ...filing, listedShares: 30_000_000 })).toEqual([['balance_sheet', 1], ['income_statement', 1], ['cash_flow', 1]]);
   });
 
   it('follows the statement that prints the same figures in thousands', () => {

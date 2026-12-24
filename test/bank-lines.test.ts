@@ -367,6 +367,14 @@ describe('a page whose text layer prints every glyph twice', () => {
 });
 
 describe('a unit header glued to the first figure of a column', () => {
+  it('reads a full stop between groups of a long figure as the comma it was', () => {
+    expect(parseFigure('12,345,678.901')).toBe(12_345_678_901);
+    expect(parseFigure('(1.000.000,000)')).toBe(-1_000_000_000);
+    // Shorter figures can be decimals: thousands with a fraction, or a rate.
+    expect(parseFigure('1,234.567')).toBe(1_234.567);
+    expect(parseFigure('12,345,678.90')).toBe(12_345_678.9);
+  });
+
   it('reads the figure and ignores the header', () => {
     expect(parseFigure('51.33 -------------- (Rupees)')).toBe(51.33);
     expect(parseFigure('(4.10) --------------')).toBe(-4.1);

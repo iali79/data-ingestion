@@ -1163,7 +1163,7 @@ function columnProblem(periodEnd: string, months: number | null, kind: Statement
 /**
  * A printed figure as a number: brackets are negative, a dash or "Nil" is nil (rules V2, V3). OCR
  * residue around a figure (a stray bar, a footnote mark, a trailing comma or full stop) is trimmed,
- * and a semicolon between digit groups is read as the comma it was printed as. A bracket OCR lost on
+ * and a semicolon, or a full stop in a figure of four groups, is read as the comma it was printed as. A bracket OCR lost on
  * either side still makes the figure negative: "(1,234" and "1,234)" are both -1,234, since nothing
  * positive is printed with one. The typographic minus sign (U+2212) is a minus. Anything else
  * unreadable is null -- a figure is never guessed.
@@ -1178,6 +1178,8 @@ export function parseFigure(input: string): number | null {
   if (DASH.test(text) || /^nil$/iu.test(text)) return 0;
   if (text === '') return null;
   text = text.replace(/(\d);(\d{3})/gu, '$1,$2');
+  // Three separators put it past a billion as printed, where no statement prints thousandths.
+  if (/^[(-]*\d{1,3}(?:[.,]\d{3}){3,}\)?$/u.test(text)) text = text.replace(/\./gu, ',');
   if (!FIGURE.test(text)) return null;
   const negative = text.startsWith('(') || text.startsWith('-') || text.endsWith(')');
   const value = Number(text.replace(/[(),-]/gu, ''));

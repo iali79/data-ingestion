@@ -87,6 +87,10 @@ const UNITS = [1, 1_000, 1_000_000] as const;
  * grow, and the few that fell (a consolidation, a cancelled holding) fell far less.
  */
 const MOST_SHRUNK = 100;
+/** The listed count includes every share to the last one, give or take a buy-back or a digit OCR misread. */
+const SAME_COUNT = 0.001;
+/** Ordinary growth and splits between the filing and today; far inside the thousand that separates two units. */
+const USUAL_GROWTH = 3;
 
 /** A figure two statements of one filing both print: the profit a cash flow starts from, the closing cash. */
 export interface SharedFigure {
@@ -100,11 +104,13 @@ type Range = [low: number, high: number];
  * The figures' own sizes against the unit in the heading, which can be missing or plain wrong.
  *
  * U8: the listed share count proves the unit. The paid-up capital at Rs 10 a share is that count to
- *     the last share, or profit over EPS is; in one unit only, since units are a thousand apart.
+ *     a thousandth, or profit over EPS is; in one unit only, since units are a thousand apart.
  * U9: profit over EPS leaves over a hundred times the listed count: the unit is too large, and the
  *     one that leaves a possible count is the right one.
  * U6: profit over EPS is a share count no listed company has, and the paid-up capital agrees.
  * U10: the paid-up capital gives the income statement's own share count in one unit only.
+ * U11: no unit is printed, and only one leaves the paid-up capital near today's listed share count. An
+ *     income statement that gives the same count as printed is in that unit too.
  * U7: two statements printing the same digits for one figure are in one unit.
  */
 export function settleUnits(tables: StatementTable[], values: ReportedValue[], shared: SharedFigure[], listedShares: number | null = null): void {
@@ -129,7 +135,7 @@ export function settleUnits(tables: StatementTable[], values: ReportedValue[], s
   };
 
   if (listedShares) for (const index of tables.keys()) {
-    const exact = onlyUnit((unit) => capitals[index]!.some((capital) => Math.abs((capital * unit) / USUAL_PAR - listedShares) <= unit / 2 / USUAL_PAR)
+    const exact = onlyUnit((unit) => capitals[index]!.some((capital) => Math.abs((capital * unit) / USUAL_PAR / listedShares - 1) <= SAME_COUNT)
       || counts[index]!.some(({ eps, range: [low, high] }) => eps >= TELLING_EPS && low * unit <= listedShares && listedShares <= high * unit));
     if (exact) settle(index, exact, 'the listed share count gives its paid-up capital or earnings per share only so (U8)');
     else if (counts[index]!.length > 0 && counts[index]!.every(({ range }) => range[0] * asRead[index]! > MOST_SHRUNK * listedShares)) {
@@ -144,6 +150,22 @@ export function settleUnits(tables: StatementTable[], values: ReportedValue[], s
     if (settled.has(index) || !tooFew(index)) continue;
     if (tables.some((other, at) => other.basis === table.basis && asRead[at] === 1 && capitals[at]!.some((capital) => agrees(capital, 1, counts[index]!.map(({ range }) => range))))) {
       settle(index, 1_000, 'its profit over its earnings per share is fewer shares than any listed company has, and the paid-up capital agrees (U6)');
+    }
+  }
+
+  // Before U10: two statements without a unit of their own agree with each other in the wrong one too.
+  if (listedShares) for (const [index, table] of tables.entries()) {
+    if (settled.has(index) || table.unitPrinted) continue;
+    const near = (capital: number, unit: Unit) => {
+      const growth = listedShares / ((capital * unit) / USUAL_PAR);
+      return growth <= USUAL_GROWTH && growth >= 1 / USUAL_GROWTH;
+    };
+    const unit = onlyUnit((one) => capitals[index]!.some((capital) => near(capital, one)));
+    if (!unit) continue;
+    const why = 'no unit is printed, and only so is its paid-up capital near the listed share count (U11)';
+    settle(index, unit, why);
+    for (const [at, other] of tables.entries()) {
+      if (!settled.has(at) && other.basis === table.basis && asRead[at] === asRead[index] && capitals[index]!.some((capital) => agrees(capital, 1, counts[at]!.map(({ range }) => range)))) settle(at, unit, `it gives the share count of a balance sheet of which ${why}`);
     }
   }
 
