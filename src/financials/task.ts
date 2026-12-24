@@ -62,6 +62,9 @@ export type FinancialsResult =
     })
   | (Envelope & { outcome: 'failed'; error: { code: ExtractionErrorCode; message: string } });
 
+/** Room after the index pointer for the padding some scanners append. */
+const FILE_END_BYTES = 2048;
+
 type StatementTask = Extract<ClaimedTask, { kind: 'financial_statement' }>;
 
 /** Never throws: any failure becomes a `failed` result with a code the API knows. */
@@ -69,11 +72,7 @@ export async function processFinancialsTask(task: StatementTask): Promise<Financ
   const envelope: Envelope = { schemaVersion: FINANCIALS_SCHEMA_VERSION, taskId: task.id, leaseToken: task.leaseToken, extractorVersion: EXTRACTOR_VERSION };
   const workDir = await mkdtemp(path.join(tmpdir(), 'filing-'));
   try {
-    const { buffer } = await downloadDocument(task.sourceUrl);
-    // The portal serves some filings as an empty 200 response for days and later fixes them, so an empty
-    // body is a failed download to retry, not a document type that will never be readable.
-    if (buffer.length === 0) throw new DocumentExtractionError('download_failed', 'the portal returned an empty file');
-    if (buffer.subarray(0, 4).toString('ascii') !== '%PDF') throw new DocumentExtractionError('unsupported_type', 'the filing is not a PDF');
+    const buffer = await downloadFiling(task.sourceUrl);
     const pdf = path.join(workDir, 'source.pdf');
     await mkdir(workDir, { recursive: true });
     await writeFile(pdf, buffer);
@@ -93,6 +92,38 @@ export async function processFinancialsTask(task: StatementTask): Promise<Financ
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+}
+
+/**
+ * The filing's PDF. The financials portal answers some filings with an empty 200, with the words
+ * "Requested File does not exist", or with a file cut short, for weeks or for good; PSX's data portal
+ * keeps the same document under the same number, so that copy is read instead. Missing from both is a
+ * failed download to retry later, not a document type that will never be readable.
+ */
+export async function downloadFiling(sourceUrl: string): Promise<Buffer> {
+  const number = /^https:\/\/financials\.psx\.com\.pk\/lib\/DownloadPDF\.php\?id=(\d+)$/u.exec(sourceUrl)?.[1];
+  let refused: unknown;
+  let cutShort: Buffer | null = null;
+  for (const url of number ? [sourceUrl, `https://dps.psx.com.pk/download/document/${number}.pdf`] : [sourceUrl]) {
+    try {
+      const { buffer } = await downloadDocument(url);
+      if (buffer.subarray(0, 4).toString('ascii') === '%PDF') {
+        // A whole PDF ends with a pointer to its index. Without one it may still open, so it is kept
+        // for when the other copy is no better.
+        if (buffer.includes('startxref', -FILE_END_BYTES)) return buffer;
+        cutShort ??= buffer;
+      } else {
+        const missing = buffer.length === 0 || /^\s*Requested File does not exist/u.test(buffer.subarray(0, 100).toString('latin1'));
+        refused ??= missing
+          ? new DocumentExtractionError('download_failed', 'the portal has no file for this filing')
+          : new DocumentExtractionError('unsupported_type', 'the filing is not a PDF');
+      }
+    } catch (error) {
+      refused ??= error;
+    }
+  }
+  if (cutShort) return cutShort;
+  throw refused;
 }
 
 /** What each stage did, for the admin panel's history. Labels and reasons only, never page text. */
