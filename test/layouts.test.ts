@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PageAnalysis } from '../src/pipeline/analyse.js';
 import { classifyPages, type SelectedStatement } from '../src/pipeline/classify.js';
 import { matchRows } from '../src/pipeline/labels.js';
-import { buildStatementTable, describeColumns, parseFigure, printedYearEnd, type StatementRow } from '../src/pipeline/normalize.js';
+import { buildStatementTable, describeColumns, expandShortDates, parseFigure, printedYearEnd, type StatementRow } from '../src/pipeline/normalize.js';
 import type { PageTable, PageTables } from '../src/pipeline/tables.js';
 import { readSides, type Word } from '../src/pipeline/words-grid.js';
 
@@ -32,7 +32,27 @@ describe('a cash flow captioned by dates and without "net"', () => {
   });
 });
 
+describe('other wordings of the lines a statement is proven by', () => {
+  it.each([
+    ['cash_at_beginning', 'Cash and cash equivalents at beginning of period'],
+    ['cash_at_end', 'Cash and cash equivalents - at end of the period'],
+    ['cash_from_operations', 'Net cash (outflow) / inflow from operating activities'],
+    ['cash_from_investing', 'Net cash inflow / (outflow) from investing activities'],
+    ['cash_from_financing', 'Net used in financing activities'],
+    ['cash_from_financing', 'Net cash flows( used in) financing activities'],
+  ])('%s: %s', (item, label) => {
+    expect(items('cash_flow', [row(label, ['5,000'])])).toEqual({ [item]: 5000 });
+  });
+});
+
 describe('totals and lines a caption alone misleads about', () => {
+  it('gives the grand total printed on the contingencies line back to the sheet', () => {
+    const cells = [['Reserves', '400', '300'], ['Trade payables', '200', '100'], ['CONTINGENCIES AND COMMITMENTS', '- 1,600,000', '- 1,400,000']];
+    const page: PageTables = { pageNumber: 1, method: 'docling-ocr', width: 595, height: 842, texts: [], tables: [{ bbox: [0, 0, 500, 500], rows: 3, cols: 3, cells: cells.flatMap((line, r) => line.map((text, col) => ({ row: r, col, rowSpan: 1, colSpan: 1, text, columnHeader: false, rowHeader: false, rowSection: false }))) }] };
+    const last = buildStatementTable({ statementType: 'balance_sheet', basis: 'unknown', pages: [1] }, [page], { periodEnded: '2026' }).rows.at(-1)!;
+    expect([last.label, last.values]).toEqual(['', [1_600_000, 1_400_000]]);
+  });
+
   it('finds uncaptioned total assets under "FIXED ASSETS" and "CURRENT ASSETS"', () => {
     const rows = [
       row('Share capital', ['400'], ['SHARE CAPITAL AND RESERVES']), row('Trade and other payables', ['200'], ['CURRENT LIABILITIES']), row('', ['600']),
@@ -71,6 +91,11 @@ describe('dates the table model leaves out', () => {
     expect(printedYearEnd([...notes('JUNE 30', 6), ...notes('DECEMBER 31', 4)], '2026')).toBeNull();
     expect(printedYearEnd(notes('JUNE 30', 20), '2025')).toBeNull();
     expect(dates(body, '-06-30')).toEqual(['2026-06-30', '2025-06-30']);
+  });
+
+  it('reads "June-26 June-25" over two columns as two years, and leaves two months alone', () => {
+    expect(expandShortDates('June-26              June-25')).toBe('June 2026              June 2025');
+    expect(expandShortDates('Jun-26   Jul-26')).toBe('Jun-26   Jul-26');
   });
 
   it('reads "Sep-2026" as a month and its year', () => {

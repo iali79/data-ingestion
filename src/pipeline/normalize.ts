@@ -98,11 +98,14 @@ export interface FilingPeriod {
 /**
  * A header whose only date is a month and a two-digit number ("September-25"): the number is the year.
  * Left alone when the text prints any four-digit year, a day range ("January 01 to March 31") or more
- * than one such month, where the number may be a day.
+ * than one such month, where the number may be a day, unless the two can only be years.
  */
 function monthShortYear(text: string): string {
   if (/(?<![\d,.])(?:19|20)\d{2}(?![\d,.])/u.test(text) || /\bto\b/iu.test(text)) return text;
-  if ([...text.matchAll(MONTH_SHORT_YEAR)].length !== 1) return text;
+  const matches = [...text.matchAll(MONTH_SHORT_YEAR)];
+  // "June-26   June-25", a line heading two columns: the same month a year apart, both hyphenated.
+  const paired = matches.length === 2 && matches.every((match) => /-\d\d$/u.test(match[0])) && matches[0]![1]!.toLowerCase() === matches[1]![1]!.toLowerCase() && Math.abs(Number(matches[0]![3]) - Number(matches[1]![3])) === 1;
+  if (matches.length !== 1 && !paired) return text;
   return text.replace(MONTH_SHORT_YEAR, (_whole, month: string, rest: string, year: string) => `${month}${rest} 20${year}`);
 }
 
@@ -156,6 +159,7 @@ const NOTE_REF = /^\d{1,2}(?:\.\d{1,2}){0,2}(?:\s*[&,]\s*\d{1,2}(?:\.\d{1,2}){0,
 const FIGURE = /^\(?-?\d{1,3}(?:,\d{3})*(?:\.\d+)?\)?$|^\(?-?\d+(?:\.\d+)?\)?$/u;
 const DASH = /^[-–—]+$/u;
 const PERIOD_WINDOW_DAYS = 540;
+const CONTINGENCIES = /^contingenc(?:y|ies) (?:and|&) commitments?$/iu;
 /** Section headings printed in capitals, which a table model can fuse onto the row below them. */
 const FUSED_HEADING =
   /^((?:NON[- ]?CURRENT |CURRENT )?(?:ASSETS|LIABILITIES)|EQUITY AND LIABILITIES|SHARE CAPITAL AND RESERVES|CAPITAL AND RESERVES|EQUITY|CASH FLOWS? (?:FROM|USED IN) (?:OPERATING|INVESTING|FINANCING) ACTIVITIES)\s+([A-Z][a-z].*)$/u;
@@ -259,7 +263,14 @@ export function buildStatementTable(
     const prefix = before ? `p${page.pageNumber}.t${before}` : `p${page.pageNumber}`;
     for (let r = grid.bodyStart; r < grid.rows; r++) {
       let label = clean(grid.cell(r, layout.label));
-      const cells = layout.values.map((col) => clean(grid.cell(r, col)));
+      let cells = layout.values.map((col) => clean(grid.cell(r, col)));
+      // The sheet's grand total on the line of "Contingencies and commitments", which has no figure but
+      // a dash of its own ("- 801,882,396", FPRM): an uncaptioned total under that heading.
+      if (CONTINGENCIES.test(label) && cells.some((cell) => /\d,\d{3}/u.test(cell))) {
+        pending.push(label);
+        label = '';
+        cells = cells.map((cell) => cell.replace(/^[-–—:.]+\s+(?=[\d(])/u, '').replace(/(?<=\d) (?=,\d{3})/gu, ''));
+      }
       const note = layout.note === null ? null : clean(grid.cell(r, layout.note)) || null;
       const values = cells.map(parseFigure);
       // No figure anywhere on the row ("ASSETS   (Un-audited)   (Audited)"): a heading.

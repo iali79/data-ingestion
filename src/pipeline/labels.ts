@@ -70,8 +70,8 @@ const CASH_HELD = 'cash (?:and|&) (?:cash equivalents?|bank balances)';
  * verb group may name one direction or two, with or without brackets, and "from" may follow
  * either. "Net cash used in other operating activities" is a sub-line and does not match.
  */
-const FLOW_VERB = String.raw`\(?(?:generated|used in|from|inflow from|outflow from)\)?(?: from)?`;
-const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp => new RegExp(String.raw`^(?:net|total) cash (?:flows? )?${FLOW_VERB}(?: ?/ ?${FLOW_VERB})? ${section} activities$`, 'u');
+const FLOW_VERB = String.raw`\(? ?(?:generated|used in|from|inflow(?: from)?|outflow(?: from)?)\)?(?: from)?`;
+const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp => new RegExp(String.raw`^(?:(?:net|total) cash ?(?:flows? ?)?|net )${FLOW_VERB}(?: ?/ ?${FLOW_VERB})? ${section} activities$`, 'u');
 
 /** A section's total printed without "net" ("Cash provided by operating activities"): only where it closes the section (closingTotals). */
 const PLAIN_SECTION_TOTAL = /^cash (?:flows? )?(?:provided|generated|used|from|\(?used)\)?.* (operating|investing|financing) activities$/u;
@@ -176,8 +176,8 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('cash_from_financing', sectionTotal('financing')),
     rule('net_change_in_cash', NET_CHANGE),
     rule('fx_adjustments', new RegExp(String.raw`^(?:net )?(?:foreign )?exchange (?:differences?|${GAIN_LOSS})(?: on (?:translating )?${CASH_HELD})?$|^e(?:ff|ﬀ)ects? of (?:foreign )?exchange rate changes|^e(?:ff|ﬀ)ects? of (?:movements?|changes?) in (?:foreign )?exchange rates?|^(?:currency|exchange) translation differences? on ${CASH_HELD}$|^exchange differences on translation of foreign operations$`, 'u'), { outside: true }),
-    rule('cash_at_beginning', new RegExp(String.raw`^cash (?:and|&) cash equivalents? at (?:the )?beginning(?: of the(?: (?:year|period|quarter))?)?$|^opening cash (?:and|&) cash equivalents?$|${cashOn('0?1(?:st)?')}`, 'u')),
-    rule('cash_at_end', new RegExp(String.raw`^cash (?:and|&) cash equivalents? at (?:the )?end(?: of the(?: (?:year|period|quarter))?)?$|^closing cash (?:and|&) cash equivalents?$|${cashOn('(?:28|29|30|31)(?:st|th)?')}`, 'u')),
+    rule('cash_at_beginning', new RegExp(String.raw`^cash (?:and|&) cash equivalents? (?:- )?at (?:the )?beginning(?: of(?: the)?(?: (?:year|period|quarter))?)?$|^opening cash (?:and|&) cash equivalents?$|${cashOn('0?1(?:st)?')}`, 'u')),
+    rule('cash_at_end', new RegExp(String.raw`^cash (?:and|&) cash equivalents? (?:- )?at (?:the )?end(?: of(?: the)?(?: (?:year|period|quarter))?)?$|^closing cash (?:and|&) cash equivalents?$|${cashOn('(?:28|29|30|31)(?:st|th)?')}`, 'u')),
   ],
 };
 
@@ -255,7 +255,7 @@ export function placeRows(rows: StatementRow[]): Map<string, Placement> {
     placed.set(row.id, { ...(side ? { side } : {}), ...(section ? { section } : {}), ...(under ? { under } : {}) });
     // A section total closes its section: "Net cash ... operating activities" is the last row of it. The
     // net change closes the last one, which can hold a single line and no total (POL's dividend).
-    if (/^net cash .* activities$/u.test(label) || NET_CHANGE.test(label)) section = undefined;
+    if (/^net (?:cash |used in ).*activities$/u.test(label) || NET_CHANGE.test(label)) section = undefined;
   }
   return placed;
 }

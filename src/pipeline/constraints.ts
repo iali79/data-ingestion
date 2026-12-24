@@ -40,7 +40,7 @@ const PROFIT = String.raw`\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:p
 const PRE_LEVY = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period|quarter))?(?: -)? before\b.*\b(?:lev(?:y|ies)|minimum|final)\b`, 'u');
 const PBT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT}(?: for the (?:year|period|quarter))?(?: -)? before (?:income )?tax(?:ation)?$`, 'u');
 const PAT_LABEL = new RegExp(String.raw`^(?:net )?${PROFIT} (?:after (?:income )?tax(?:ation)?|for the (?:year|period|quarter))$`, 'u');
-const CLAIMS_TOTAL = /^total (?:equity|capital) and liabilities$|^total liabilities and (?:equity|capital)$/u;
+const CLAIMS_TOTAL = /^total (?:equity|capital) and liabilities$|^total liabilities and (?:(?:certificate|unit|share) ?holders' )?(?:equity|capital)$/u;
 
 /**
  * The claims side's grand total where the page prints it without a caption (JDWS): the last line of
