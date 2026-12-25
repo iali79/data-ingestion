@@ -16,8 +16,8 @@ on:
       kinds:
         description: Task kinds
         type: choice
-        options: ['financial_statement,corporate_action_notice,market_document', 'financial_statement,corporate_action_notice', 'financial_statement', 'corporate_action_notice', 'market_document']
-        default: 'financial_statement,corporate_action_notice,market_document'
+        options: ['financial_statement,corporate_action_notice,market_document,company_report', 'financial_statement,corporate_action_notice', 'financial_statement', 'corporate_action_notice', 'market_document', 'company_report']
+        default: 'financial_statement,corporate_action_notice,market_document,company_report'
       corpus:
         description: Saved document text
         type: choice
@@ -87,8 +87,9 @@ jobs:
           INGEST_API_URL: ${{ secrets.INGEST_API_URL }}
           INGEST_OIDC_AUDIENCE: ${{ secrets.INGEST_OIDC_AUDIENCE }}
           # market_document: OGRA fuel prices, PCGA cotton arrivals, SBP credit, PSX off-market (src/market).
+          # company_report: shareholding pattern, authorised capital and staff from annual reports.
           # The repository variable EXTRACT_KINDS holds a kind back from the scheduled runs; its tasks stay queued.
-          TASK_KINDS: ${{ inputs.kinds || vars.EXTRACT_KINDS || 'financial_statement,corporate_action_notice,market_document' }}
+          TASK_KINDS: ${{ inputs.kinds || vars.EXTRACT_KINDS || 'financial_statement,corporate_action_notice,market_document,company_report' }}
           RUN_BUDGET_MINUTES: '330'
           # Document corpus: read saved text with this job's read-only token, save fresh text for
           # the publish job. `ignore` forces every document to be downloaded and extracted again.

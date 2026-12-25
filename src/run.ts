@@ -80,6 +80,10 @@ function describe(payload: ResultPayload | FinancialsResult): string {
     const { dataset, rows, checks } = payload.marketDocument;
     return `${dataset} rows=${rows.length} checks_failed=${checks.filter((c) => !c.ok).length}`;
   }
+  if ('companyReport' in payload) {
+    const { shareholding, authorisedCapital, employees } = payload.companyReport;
+    return `holders=${shareholding?.rows.length ?? 0} authorised=${authorisedCapital === null ? 'no' : 'yes'} employees=${employees === null ? 'no' : 'yes'}`;
+  }
   if ('statement' in payload) return `${payload.statement.status} lines=${payload.statement.lines.length}`;
   return `actions=${payload.corporateActions.length}${payload.insiderTransactions ? ` insider=${payload.insiderTransactions.length}` : ''}`;
 }
@@ -97,7 +101,7 @@ function withTimeout(work: Promise<ResultPayload | FinancialsResult>, ms: number
 }
 
 function parseKinds(raw: string | undefined): TaskKind[] {
-  const all: TaskKind[] = ['financial_statement', 'corporate_action_notice', 'market_document'];
+  const all: TaskKind[] = ['financial_statement', 'corporate_action_notice', 'market_document', 'company_report'];
   if (!raw) return all;
   const picked = raw.split(',').map((kind) => kind.trim()).filter((kind): kind is TaskKind => all.includes(kind as TaskKind));
   return picked.length > 0 ? picked : all;

@@ -12,10 +12,12 @@ import type { CorporateActionCandidate, ConsolidationBasis, ParsedStatementLine,
 import type { MeetingCandidate } from './meeting.js';
 import type { InsiderTransactionCandidate } from './insider.js';
 import type { PayoutCandidate } from './payout.js';
+import type { EmployeeCount } from './company-facts.js';
+import type { Shareholding } from './shareholding.js';
 import type { MarketDataset, MarketDocumentPayload } from './market/index.js';
 
 export const SCHEMA_VERSION = 1;
-export const EXTRACTOR_VERSION = 23;
+export const EXTRACTOR_VERSION = 24;
 
 export const LIMITS = {
   lines: 400,
@@ -29,7 +31,7 @@ export const LIMITS = {
   errorMessageChars: 500,
 } as const;
 
-export type TaskKind = 'financial_statement' | 'corporate_action_notice' | 'market_document';
+export type TaskKind = 'financial_statement' | 'corporate_action_notice' | 'market_document' | 'company_report';
 
 export interface StatementTaskContext {
   symbol: string;
@@ -59,10 +61,17 @@ export interface MarketTaskContext {
   dataset: MarketDataset;
 }
 
+/** An annual report read for the company itself: who holds its shares, its authorised capital, its staff. */
+export interface CompanyReportTaskContext {
+  symbol: string;
+  periodEnded: string;
+}
+
 export type ClaimedTask =
   | { id: string; kind: 'financial_statement'; sourceUrl: string; context: StatementTaskContext; leaseToken: string; leaseExpiresAt: string }
   | { id: string; kind: 'corporate_action_notice'; sourceUrl: string | null; context: NoticeTaskContext; leaseToken: string; leaseExpiresAt: string }
-  | { id: string; kind: 'market_document'; sourceUrl: string; context: MarketTaskContext; leaseToken: string; leaseExpiresAt: string };
+  | { id: string; kind: 'market_document'; sourceUrl: string; context: MarketTaskContext; leaseToken: string; leaseExpiresAt: string }
+  | { id: string; kind: 'company_report'; sourceUrl: string; context: CompanyReportTaskContext; leaseToken: string; leaseExpiresAt: string };
 
 export type StatementStatus = 'complete' | 'partial' | 'low_confidence' | 'failed' | 'unsupported';
 
@@ -112,6 +121,14 @@ export interface InsiderTransactionPayload {
   sourceText: string;
 }
 
+/** Each part is null when the report does not print it, or prints it without the proof the reader asks for. */
+export interface CompanyReportPayload {
+  shareholding: Shareholding | null;
+  /** Rupees. */
+  authorisedCapital: number | null;
+  employees: EmployeeCount | null;
+}
+
 interface ResultEnvelope {
   schemaVersion: typeof SCHEMA_VERSION;
   taskId: string;
@@ -128,6 +145,7 @@ export type ResultPayload =
     })
   | (ResultEnvelope & { outcome: 'extracted'; document: DocumentSummary | null; corporateActions: CorporateActionPayload[]; meeting: MeetingPayload | null; insiderTransactions?: InsiderTransactionPayload[]; payout?: PayoutPayload | null })
   | (ResultEnvelope & { outcome: 'extracted'; document: DocumentSummary | null; marketDocument: MarketDocumentPayload })
+  | (ResultEnvelope & { outcome: 'extracted'; document: DocumentSummary; companyReport: CompanyReportPayload })
   | (ResultEnvelope & { outcome: 'failed'; error: { code: ExtractionErrorCode; message: string } });
 
 /** A board-meeting notice's meeting (CONTRACT.md, "Corporate-action notice"). */

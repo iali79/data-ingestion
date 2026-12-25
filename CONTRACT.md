@@ -16,7 +16,7 @@ stored credentials. Any authentication failure is a bare `401`/`403`.
 ## 1. Claim a task — `POST /api/v1/internal/extraction/claim`
 
 ```json
-{ "kinds": ["financial_statement", "corporate_action_notice", "market_document"], "extractorVersion": 2 }
+{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 24 }
 ```
 
 `200` with one task, or `{ "data": { "task": null } }` when there is nothing to do. Every
@@ -226,7 +226,36 @@ allowed hosts (`www.ogra.org.pk`, `www.pcga.org`, `www.sbp.org.pk`, `dps.psx.com
 - The API validates every row again against its dataset's closed lists and re-adds the same totals before writing, and
   compares the document with the figures it already holds; one that disagrees is held for review rather than written.
 
-### 2c. Failure
+### 2d. Company report
+
+A `company_report` task is one annual report, read for the company itself. Its claim has `context: { "symbol", "periodEnded" }`.
+**Deploy the API before this extractor runs**: an API that does not know the kind rejects the claim.
+
+```json
+{
+  "schemaVersion": 1, "taskId": "9022", "leaseToken": "<64 hex>", "extractorVersion": 24, "outcome": "extracted",
+  "document": { "kind": "pdf", "contentType": "application/pdf", "method": "pdftotext", "pageCount": 180, "confidence": 0.85 },
+  "companyReport": {
+    "shareholding": {
+      "asOf": "2026-06-30", "totalShares": 1000000, "page": 171,
+      "rows": [ { "group": "directors", "shares": 600000, "holders": 7 }, { "group": "public", "shares": 400000, "holders": 1200 } ]
+    },
+    "authorisedCapital": 20000000,
+    "employees": { "atYearEnd": 310, "average": 305, "previous": 298 }
+  }
+}
+```
+
+Each part is `null` when the report does not print it, or prints it without its proof:
+
+- `shareholding`: the rows add up to exactly `totalShares`, a total the page prints; every percentage printed beside a row agrees.
+  A table with no total line has to give back all its printed percentages instead. `group` is one of `HOLDER_GROUPS`
+  (`src/shareholding.ts`). `holders` and `asOf` are `null` when not printed.
+- `authorisedCapital` (rupees): number of shares times face value makes the printed amount, for every class of share.
+- `employees`: the company's own staff, not its group's. The average printed beside it is close to it, or (`average` is `null`)
+  permanent and contract staff add up to it. `previous` is last year's count as this report repeats it.
+
+### 2e. Failure
 
 ```json
 {
