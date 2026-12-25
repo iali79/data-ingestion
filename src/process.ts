@@ -13,6 +13,8 @@ import {
 } from './contract.js';
 import { isBoardMeetingTitle, parseBoardMeeting } from './meeting.js';
 import { DOWNLOAD_MARKET_SOURCE, isMarketDataset, readMarketDocument, type MarketDocumentSource } from './market/index.js';
+import { readAuthorisedCapital, readEmployees } from './company-facts.js';
+import { parseShareholding } from './shareholding.js';
 import { isInsiderDisclosureTitle, parseInsiderDisclosure } from './insider.js';
 import { isPayoutNoticeTitle, parsePayoutNotice, PAYOUT_OCR } from './payout.js';
 import { DocumentExtractionError } from './errors.js';
@@ -32,6 +34,9 @@ const DOWNLOAD: DocumentSource = { obtain: (sourceUrl, _meta, ocr) => downloadAn
 /** Readable filings skip OCR entirely; scanned pages are OCR'd only when the statements are not in the text layer. */
 export const STATEMENT_OCR: OcrPolicy = { mode: 'if-needed', needsOcr: statementsIncomplete };
 
+/** The figures of a digital report are in its text; the pattern of shareholding is often a scanned sheet bound in at the end. */
+const COMPANY_REPORT_OCR: OcrPolicy = { mode: 'if-needed', needsOcr: (document) => parseShareholding(document.pages) === null };
+
 /**
  * Turns one claimed task into the result payload the ingest API expects. Never throws. With a
  * model (`llm`), statements are read by it and verified against the page; without one, the
@@ -45,6 +50,7 @@ export async function processTask(
 ): Promise<ResultPayload> {
   try {
     if (task.kind === 'market_document') return await processMarketDocument(task, market);
+    if (task.kind === 'company_report') return await processCompanyReport(task, documents);
     if (task.kind === 'financial_statement') {
       return llm ? await processStatementWithModel(task, documents, llm) : await processStatement(task, documents);
     }
@@ -80,6 +86,23 @@ export async function processMarketDocument(
     outcome: 'extracted',
     document: document ? summarizeDocument(document as ExtractedDocument) : null,
     marketDocument: payload,
+  };
+}
+
+async function processCompanyReport(
+  task: Extract<ClaimedTask, { kind: 'company_report' }>,
+  documents: DocumentSource,
+): Promise<ResultPayload> {
+  const document = await documents.obtain(task.sourceUrl, { symbol: task.context.symbol }, COMPANY_REPORT_OCR);
+  return {
+    ...envelope(task),
+    outcome: 'extracted',
+    document: summarizeDocument(document),
+    companyReport: {
+      shareholding: parseShareholding(document.pages),
+      authorisedCapital: readAuthorisedCapital(document.pages),
+      employees: readEmployees(document.pages),
+    },
   };
 }
 

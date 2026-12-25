@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { readAuthorisedCapital, readEmployees } from '../src/company-facts.js';
+import type { ClaimedTask } from '../src/contract.js';
+import type { ExtractedDocument } from '../src/extraction.js';
+import { processTask } from '../src/process.js';
+import { parseShareholding, readAsOf } from '../src/shareholding.js';
+
+const pages = (...texts: string[]) => texts.map((text, i) => ({ pageNumber: i + 1, text }));
+
+const PATTERN = `
+                         PATTERN OF SHAREHOLDING AS AT JUNE 30, 2026
+  Categories of shareholders                          Holders        Shares held      Percentage
+  Directors, Chief Executive Officer and family            4           5,000,000         50.00
+  Associated companies, undertakings                       1           2,000,000         20.00
+  NIT and ICP                                              1             500,000          5.00
+  Banks, DFIs and NBFIs                                    2             300,000          3.00
+  Insurance companies                                      1             200,000          2.00
+  General public                                         850           2,000,000         20.00
+  Total                                                  859          10,000,000        100.00
+`;
+
+describe('parseShareholding', () => {
+  it('reads the groups, their holders and the date', () => {
+    expect(parseShareholding(pages('Notice of meeting', PATTERN))).toEqual({
+      asOf: '2026-06-30',
+      totalShares: 10_000_000,
+      page: 2,
+      rows: [
+        { group: 'directors', shares: 5_000_000, holders: 4 },
+        { group: 'associated', shares: 2_000_000, holders: 1 },
+        { group: 'nit_icp', shares: 500_000, holders: 1 },
+        { group: 'banks', shares: 300_000, holders: 2 },
+        { group: 'insurance', shares: 200_000, holders: 1 },
+        { group: 'public', shares: 2_000_000, holders: 850 },
+      ],
+    });
+  });
+
+  it('gives nothing when one figure is misread', () => {
+    expect(parseShareholding(pages(PATTERN.replace('300,000', '800,000')))).toBeNull();
+  });
+
+  it('adds the people named under a heading that has no figure of its own', () => {
+    const named = parseShareholding(pages(`
+  Categories of shareholders                          Shares held      Percentage
+  Directors, Chief Executive Officer and family
+     Mr. A. Sample                                      3,000,000         30.00
+     Ms. B. Sample                                      1,000,000         10.00
+  Mutual funds                                          1,500,000         15.00
+  General public                                        4,500,000         45.00
+  Total                                                10,000,000        100.00
+`));
+    expect(named?.rows).toEqual([
+      { group: 'directors', shares: 4_000_000, holders: 2 },
+      { group: 'funds', shares: 1_500_000, holders: null },
+      { group: 'public', shares: 4_500_000, holders: null },
+    ]);
+  });
+
+  it('does not count holders of a tenth twice when they are named again below the groups', () => {
+    const again = parseShareholding(pages(PATTERN.replace('  Total  ', '  Shareholders holding 10% or more                         2           7,000,000         70.00\n  Total  ')));
+    expect(again?.rows.reduce((sum, row) => sum + row.shares, 0)).toBe(10_000_000);
+    expect(again?.rows.some((row) => row.group === 'ten_percent')).toBe(false);
+  });
+
+  it('proves a table without a total line by its percentages', () => {
+    const table = PATTERN.replace(/\n  Total.*/, '');
+    expect(parseShareholding(pages(table))?.totalShares).toBe(10_000_000);
+    expect(parseShareholding(pages(table.replace('300,000', '310,000')))).toBeNull();
+  });
+});
+
+describe('readAsOf', () => {
+  it.each([
+    ['as at June 30, 2026', '2026-06-30'],
+    ['AS ON 31st December 2025', '2025-12-31'],
+    ['As on: 30-09-2026', '2026-09-30'],
+    ['of the shares held', null],
+  ])('%s', (text, date) => expect(readAsOf(text)).toBe(date));
+});
+
+describe('readAuthorisedCapital', () => {
+  it('returns rupees whatever unit the amounts are in', () => {
+    expect(readAuthorisedCapital(pages('Authorised share capital\n40,000,000 (2025: 40,000,000) ordinary shares of Rs. 10 each      400,000     400,000\nIssued, subscribed'))).toBe(400_000_000);
+    expect(readAuthorisedCapital(pages("Authorized Capital\n Number of shares in '000\n  2,000,000   2,000,000   Ordinary shares of Rs 10 each   20,000,000   20,000,000\n"))).toBe(20_000_000_000);
+  });
+
+  it('adds the classes of share', () => {
+    const text = 'Authorized capital\n12,000,000 ordinary shares of Rs. 10 each     120,000    120,000\n8,000,000 preference shares of Rs. 10 each    80,000   80,000\n     200,000   200,000\nIssued, subscribed';
+    expect(readAuthorisedCapital(pages(text))).toBe(200_000_000);
+  });
+
+  it('refuses an amount its shares do not make', () => {
+    expect(readAuthorisedCapital(pages('Authorised capital\n40,000,000 ordinary shares of Rs. 10 each      480,000     480,000\nIssued'))).toBeNull();
+  });
+});
+
+describe('readEmployees', () => {
+  it('reads a table and leaves out part of the staff', () => {
+    const text = '41.  NUMBER OF EMPLOYEES                 2026     2025\n  Total number of employees as at June 30        770      723\n  Total number of factory employees as at June 30    591    628\n  Average number of employees during the year    737      811';
+    expect(readEmployees(pages(text))).toEqual({ atYearEnd: 770, average: 737, previous: 723 });
+  });
+
+  it('reads a sentence', () => {
+    const text = '45. NUMBER OF EMPLOYEES\nTotal number of employees as at December 31, 2025 was 957 (2024: 837) and average\nnumber of employees during the year was 901 (2024: 771).';
+    expect(readEmployees(pages(text))).toEqual({ atYearEnd: 957, average: 901, previous: 837 });
+  });
+
+  it("takes the company's own staff, not its group's", () => {
+    const note = (total: string, average: string) => `NUMBER OF EMPLOYEES\n Number of employees at year end     ${total}\n Average number of employees     ${average}`;
+    expect(readEmployees(pages(note('3,316', '3,837'), note('2,974', '3,517')))?.atYearEnd).toBe(2_974);
+  });
+
+  it('accepts a bank whose permanent and contract staff make the total, and nothing without a proof', () => {
+    const staff = (contract: string) => `STAFF STRENGTH\n  Permanent        2,219     2,069\n  On Bank contract       ${contract}        45\n  Total staff strength     2,259     2,114`;
+    expect(readEmployees(pages(staff('40')))).toEqual({ atYearEnd: 2_259, average: null, previous: 2_114 });
+    expect(readEmployees(pages(staff('400')))).toBeNull();
+  });
+});
+
+describe('a company_report task', () => {
+  it('returns what the report proves and null for what it does not print', async () => {
+    const task: ClaimedTask = { id: '7', kind: 'company_report', sourceUrl: 'https://financials.psx.com.pk/lib/DownloadPDF.php?id=1', context: { symbol: 'SAMPLE', periodEnded: '2026' }, leaseToken: 'a'.repeat(64), leaseExpiresAt: '2026-12-25T10:00:00.000Z' };
+    const document: ExtractedDocument = { kind: 'pdf', method: 'pdftotext', contentType: 'application/pdf', text: PATTERN, confidence: 0.85, pages: [{ pageNumber: 1, method: 'pdftotext', text: PATTERN, confidence: 0.85 }] };
+    const result = await processTask(task, { obtain: async () => document });
+    expect(result).toMatchObject({ outcome: 'extracted', taskId: '7', companyReport: { shareholding: { totalShares: 10_000_000 }, authorisedCapital: null, employees: null } });
+  });
+});
