@@ -260,7 +260,7 @@ export class DocumentCorpus {
     return Object.keys(this.options.index.entries).length;
   }
 
-  async obtain(sourceUrl: string, meta: { symbol?: string | null } = {}, ocr: OcrPolicy = { mode: 'always' }): Promise<ExtractedDocument> {
+  async obtain(sourceUrl: string, meta: { symbol?: string | null; siteHost?: string | null } = {}, ocr: OcrPolicy = { mode: 'always' }): Promise<ExtractedDocument> {
     const saved = await this.load(sourceUrl).catch(() => null);
     // Saved text whose scanned pages were skipped is only good enough if this caller agrees they
     // are not needed; otherwise extract again, this time with OCR.
@@ -274,7 +274,7 @@ export class DocumentCorpus {
       return saved;
     }
     this.stats.misses += 1;
-    const document = await downloadAndExtractDocument(sourceUrl, ocr);
+    const document = await downloadAndExtractDocument(sourceUrl, ocr, meta.siteHost ?? null);
     await this.save(sourceUrl, document, meta.symbol ?? null).catch(() => undefined);
     return document;
   }

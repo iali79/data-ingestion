@@ -166,6 +166,78 @@ describe('parseShareholding', () => {
 `)).toEqual({ directors: 5_000_000, public: 2_000_000, companies: 1_000_000, others: 2_000_000 });
     });
   });
+
+  describe('tables that need a second look', () => {
+    const read = (text: string, listed: number | null = null) => {
+      const table = parseShareholding(pages(text), listed);
+      return table && Object.fromEntries(table.rows.map((row) => [row.group, row.shares]));
+    };
+
+    it('reads shares printed before the number of holders', () => {
+      expect(read(`Categories of shareholders as at June 30, 2026
+        INDIVIDUALS                          6,000,000     4,100     60.00
+        JOINT STOCK COMPANIES                3,500,000        73     35.00
+        INSURANCE COMPANIES                    500,000        12      5.00
+        Total                               10,000,000     4,185    100.00`)).toEqual({ public: 6_000_000, companies: 3_500_000, insurance: 500_000 });
+    });
+
+    it("closes each group of a registrar's print-out at its running total", () => {
+      expect(read(`Categories Detail - Categories of shareholders
+        Directors, Chief Executive Officer, and their spouse and minor children
+        1    7555   MR. A EXAMPLE               2,000,000     20.0000
+        2    CDC-   MR. B EXAMPLE               3,000,000     30.0000
+        Running Total   Directors, Chief Executive Officer, and     5,000,000    50.0000
+        General Public (Local)
+        Running Total   General Public (Local)     4,000,000    40.0000
+        Others
+        1    CDC-   EXAMPLE CAPITAL (PRIVATE) LIMITED      500,000     5.0000
+        2    CDC-   TRUSTEES EXAMPLE GRATUITY FUND         500,000     5.0000
+        Running Total   Others     1,000,000    10.0000
+        Grand Total:    10,000,000    100.0000`)).toEqual({ directors: 5_000_000, public: 4_000_000, others: 1_000_000 });
+    });
+
+    it('takes a name with its relation beside it as one of the directors', () => {
+      expect(read(`Categories of shareholders
+        A EXAMPLE            Director             4,000,000    40.00%
+        B EXAMPLE            Director             1,000,000    10.00%
+        General public                            3,000,000    30.00%
+        Others                                    2,000,000    20.00%
+        Total                                    10,000,000   100.00%`)).toEqual({ directors: 5_000_000, public: 3_000_000, others: 2_000_000 });
+    });
+
+    it('carries a heading over the lines it is broken into, past a serial number on a line of its own', () => {
+      expect(read(`Categories of shareholders
+              DIRECTORS, CEO, THEIR SPOUSES AND
+         3
+              MINOR CHILDREN                          9     5,000,000     50.00%
+         4    BANKS, DEVELOPMENT FINANCE INSTITUTIONS, NON BANKING
+              FINANCE COMPANIES, INSURANCE
+              COMPANIES, TAKAFUL,
+              MODARABAS                               8     1,000,000     10.00%
+         5    INDIVIDUALS                         2,514     4,000,000     40.00%
+              Total                               2,531    10,000,000    100.00%`)).toEqual({ directors: 5_000_000, financials: 1_000_000, public: 4_000_000 });
+    });
+
+    it('names the parent that a bank prints first under its own name', () => {
+      expect(read(`Pattern of Shareholding
+        Example Group (EG)                  6,400,000    64.00%
+        General Public & Others             3,000,000    30.00%
+        Mutual Funds                          500,000     5.00%
+        International GDRs (non-voting)       100,000     1.00%
+        Total Outstanding Shares           10,000,000   100.00%`)).toEqual({ associated: 6_400_000, public: 3_000_000, funds: 500_000, foreign: 100_000 });
+    });
+
+    it('needs the listed share count to accept a table with no total, and refuses it when a group is missing', () => {
+      const table = `Categories of shareholders
+        Directors and their spouses        4       5,000,000
+        NIT and ICP                        1       1,000,000
+        General public                   850       4,000,000`;
+      expect(read(table)).toBeNull();
+      expect(read(table, 10_000_000)).toEqual({ directors: 5_000_000, nit_icp: 1_000_000, public: 4_000_000 });
+      expect(read(table.replace(/.*NIT.*\n/, ''), 10_000_000)).toBeNull();
+    });
+  });
+
 });
 
 describe('readAsOf', () => {
@@ -225,11 +297,39 @@ describe('readEmployees', () => {
   });
 });
 
+describe('layouts of the staff note', () => {
+  it('takes the whole of domestic and overseas staff', () => {
+    expect(readEmployees(pages(`Staff strength               Domestic    Overseas    Total
+      Number of employees at the end of the year     26,326       394    26,720
+      Average number of employees                    26,000       400    26,400`))).toMatchObject({ atYearEnd: 26_720 });
+  });
+  it('adds permanent and contract staff listed under the year end and the average', () => {
+    expect(readEmployees(pages(`                                       2026     2025
+      Number of employees at September 30
+      Permanent                                  85       86
+      Contractual                               363      358
+      Average number of employees during the year
+      Permanent                                  84       90
+      Contractual                               482      469`))).toEqual({ atYearEnd: 448, average: 566, previous: 444 });
+  });
+});
+
 describe('a company_report task', () => {
   it('returns what the report proves and null for what it does not print', async () => {
     const task: ClaimedTask = { id: '7', kind: 'company_report', sourceUrl: 'https://financials.psx.com.pk/lib/DownloadPDF.php?id=1', context: { symbol: 'SAMPLE', periodEnded: '2026' }, leaseToken: 'a'.repeat(64), leaseExpiresAt: '2026-12-25T10:00:00.000Z' };
     const document: ExtractedDocument = { kind: 'pdf', method: 'pdftotext', contentType: 'application/pdf', text: PATTERN, confidence: 0.85, pages: [{ pageNumber: 1, method: 'pdftotext', text: PATTERN, confidence: 0.85 }] };
     const result = await processTask(task, { obtain: async () => document });
     expect(result).toMatchObject({ outcome: 'extracted', taskId: '7', companyReport: { shareholding: { totalShares: 10_000_000 }, authorisedCapital: null, employees: null } });
+  });
+
+  it("keeps a sister company's staff out of a report from the group's website", async () => {
+    const text = 'EXAMPLE SPINNING MILLS LIMITED\nNumber of employees at the year end   310   298\nAverage number of employees   305   300';
+    const document = { pages: pages(text), kind: 'pdf', method: 'pdftotext', contentType: 'application/pdf', confidence: 0.85, text } as unknown as ExtractedDocument;
+    const staff = async (companyName: string) => {
+      const task = { id: '1', kind: 'company_report', sourceUrl: 'https://group.example.com/a.pdf', leaseToken: 'x', leaseExpiresAt: '', context: { symbol: 'EX', periodEnded: '2026', siteHost: 'group.example.com', companyName } } as ClaimedTask;
+      return (await processTask(task, { obtain: async () => document }) as { companyReport: { employees: { atYearEnd: number } | null } }).companyReport.employees;
+    };
+    expect(await staff('Example Spinning Mills Ltd.')).toMatchObject({ atYearEnd: 310 });
+    expect(await staff('Example Weaving Mills Ltd.')).toBeNull();
   });
 });

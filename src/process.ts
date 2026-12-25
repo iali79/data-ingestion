@@ -13,7 +13,7 @@ import {
 } from './contract.js';
 import { isBoardMeetingTitle, parseBoardMeeting } from './meeting.js';
 import { DOWNLOAD_MARKET_SOURCE, isMarketDataset, readMarketDocument, type MarketDocumentSource } from './market/index.js';
-import { readAuthorisedCapital, readEmployees } from './company-facts.js';
+import { printsName, readAuthorisedCapital, readEmployees } from './company-facts.js';
 import { parseShareholding } from './shareholding.js';
 import { isInsiderDisclosureTitle, parseInsiderDisclosure } from './insider.js';
 import { isPayoutNoticeTitle, parsePayoutNotice, PAYOUT_OCR } from './payout.js';
@@ -26,16 +26,19 @@ import { statementsIncomplete } from './statements/pages.js';
 
 /** Where a task's document comes from: the document corpus in real runs, a plain download otherwise. */
 export interface DocumentSource {
-  obtain(sourceUrl: string, meta: { symbol: string }, ocr?: OcrPolicy): Promise<ExtractedDocument>;
+  obtain(sourceUrl: string, meta: { symbol: string; siteHost?: string | null }, ocr?: OcrPolicy): Promise<ExtractedDocument>;
 }
 
-const DOWNLOAD: DocumentSource = { obtain: (sourceUrl, _meta, ocr) => downloadAndExtractDocument(sourceUrl, ocr) };
+const DOWNLOAD: DocumentSource = { obtain: (sourceUrl, meta, ocr) => downloadAndExtractDocument(sourceUrl, ocr, meta.siteHost) };
 
 /** Readable filings skip OCR entirely; scanned pages are OCR'd only when the statements are not in the text layer. */
 export const STATEMENT_OCR: OcrPolicy = { mode: 'if-needed', needsOcr: statementsIncomplete };
 
 /** The figures of a digital report are in its text; the pattern of shareholding is often a scanned sheet bound in at the end. */
-const COMPANY_REPORT_OCR: OcrPolicy = { mode: 'if-needed', needsOcr: (document) => parseShareholding(document.pages) === null };
+const companyReportOcr = (listedShares: number | null): OcrPolicy => ({ mode: 'if-needed', needsOcr: (document) => parseShareholding(document.pages, listedShares) === null });
+
+/** A group's site also hosts its other companies' reports, so one from a website has to open with this company's name. */
+const NAMED_WITHIN_PAGES = 5;
 
 /**
  * Turns one claimed task into the result payload the ingest API expects. Never throws. With a
@@ -93,15 +96,18 @@ async function processCompanyReport(
   task: Extract<ClaimedTask, { kind: 'company_report' }>,
   documents: DocumentSource,
 ): Promise<ResultPayload> {
-  const document = await documents.obtain(task.sourceUrl, { symbol: task.context.symbol }, COMPANY_REPORT_OCR);
+  const { symbol, listedShares = null, siteHost = null, companyName } = task.context;
+  const document = await documents.obtain(task.sourceUrl, { symbol, siteHost }, companyReportOcr(listedShares));
+  // The table needs no name: its total is this company's own share count, or the platform refuses it.
+  const itsOwn = !companyName || printsName(document.pages.slice(0, NAMED_WITHIN_PAGES).map((page) => page.text).join(' '), companyName);
   return {
     ...envelope(task),
     outcome: 'extracted',
     document: summarizeDocument(document),
     companyReport: {
-      shareholding: parseShareholding(document.pages),
-      authorisedCapital: readAuthorisedCapital(document.pages),
-      employees: readEmployees(document.pages),
+      shareholding: parseShareholding(document.pages, listedShares),
+      authorisedCapital: itsOwn ? readAuthorisedCapital(document.pages) : null,
+      employees: itsOwn ? readEmployees(document.pages) : null,
     },
   };
 }
