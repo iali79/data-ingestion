@@ -63,8 +63,8 @@ const COMMAND_TIMEOUT_MS = 120_000;
 const SPARSE_PAGE_CHARS = 80;
 
 /** Downloads a document from an allowlisted host, within the size limit. */
-export async function downloadDocument(url: string): Promise<{ buffer: Buffer; contentType: string | null }> {
-  const response = await fetchDocument(url);
+export async function downloadDocument(url: string, siteHost: string | null = null): Promise<{ buffer: Buffer; contentType: string | null }> {
+  const response = await fetchDocument(url, siteHost);
   const declaredLength = Number(response.headers.get('content-length'));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_DOCUMENT_BYTES) {
     await response.body?.cancel();
@@ -112,8 +112,8 @@ export async function downloadFiling(sourceUrl: string): Promise<Buffer> {
   throw first;
 }
 
-export async function downloadAndExtractDocument(url: string, ocr: OcrPolicy = { mode: 'always' }): Promise<ExtractedDocument> {
-  const { buffer, contentType } = FINANCIALS_PORTAL_FILE.test(url) ? { buffer: await downloadFiling(url), contentType: 'application/pdf' } : await downloadDocument(url);
+export async function downloadAndExtractDocument(url: string, ocr: OcrPolicy = { mode: 'always' }, siteHost: string | null = null): Promise<ExtractedDocument> {
+  const { buffer, contentType } = FINANCIALS_PORTAL_FILE.test(url) ? { buffer: await downloadFiling(url), contentType: 'application/pdf' } : await downloadDocument(url, siteHost);
   const document = await extractDocument(buffer, { url, contentType, ocr });
   document.source = { byteLength: buffer.byteLength, sha256: createHash('sha256').update(buffer).digest('hex') };
   return document;

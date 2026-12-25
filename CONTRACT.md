@@ -16,7 +16,7 @@ stored credentials. Any authentication failure is a bare `401`/`403`.
 ## 1. Claim a task — `POST /api/v1/internal/extraction/claim`
 
 ```json
-{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 27 }
+{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 28 }
 ```
 
 `200` with one task, or `{ "data": { "task": null } }` when there is nothing to do. Every
@@ -229,11 +229,15 @@ allowed hosts (`www.ogra.org.pk`, `www.pcga.org`, `www.sbp.org.pk`, `dps.psx.com
 ### 2d. Company report
 
 A `company_report` task is one annual report, read for the company itself. Its claim has `context: { "symbol", "periodEnded" }`.
+`context.listedShares` (optional) is the company's listed ordinary shares: it proves a table that prints no total of its own.
+A report published on the company's own website instead of the exchange's also has `context.siteHost`, the one extra host this
+task may be downloaded from (with its subdomains, https only), and `context.companyName`: authorised capital and staff are
+`null` when the first pages do not print that name.
 **Deploy the API before this extractor runs**: an API that does not know the kind rejects the claim.
 
 ```json
 {
-  "schemaVersion": 1, "taskId": "9022", "leaseToken": "<64 hex>", "extractorVersion": 27, "outcome": "extracted",
+  "schemaVersion": 1, "taskId": "9022", "leaseToken": "<64 hex>", "extractorVersion": 28, "outcome": "extracted",
   "document": { "kind": "pdf", "contentType": "application/pdf", "method": "pdftotext", "pageCount": 180, "confidence": 0.85 },
   "companyReport": {
     "shareholding": {

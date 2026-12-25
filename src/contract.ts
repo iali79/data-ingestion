@@ -17,7 +17,7 @@ import type { Shareholding } from './shareholding.js';
 import type { MarketDataset, MarketDocumentPayload } from './market/index.js';
 
 export const SCHEMA_VERSION = 1;
-export const EXTRACTOR_VERSION = 27;
+export const EXTRACTOR_VERSION = 28;
 
 export const LIMITS = {
   lines: 400,
@@ -65,6 +65,11 @@ export interface MarketTaskContext {
 export interface CompanyReportTaskContext {
   symbol: string;
   periodEnded: string;
+  /** The company's listed ordinary shares, when the platform knows them: proves a table that prints no total. */
+  listedShares?: number;
+  /** Set for a report published on the company's own site: the site, and the name the report has to carry. */
+  siteHost?: string;
+  companyName?: string;
 }
 
 export type ClaimedTask =

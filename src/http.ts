@@ -34,33 +34,43 @@ const HEADERS = {
   accept: 'application/pdf,text/html,text/plain,*/*',
 };
 
-export function assertAllowedDocumentUrl(raw: string): URL {
+/** A public DNS name: no address, no port, nothing that resolves inside a network. */
+const PUBLIC_HOST = /^(?=.{4,253}$)(?!.*\.(local|localhost|internal|lan|home|corp|test)$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
+
+/**
+ * `siteHost` is the listed company's own site, named by the API for a report published there and
+ * nowhere else; it opens that site for that one task.
+ */
+export function assertAllowedDocumentUrl(raw: string, siteHost: string | null = null): URL {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
     throw new DocumentExtractionError('host_not_allowed', 'document URL is not a valid URL');
   }
-  if (url.protocol !== 'https:' || url.username || url.password || !ALLOWED_DOCUMENT_HOSTS.has(url.hostname)) {
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || !(ALLOWED_DOCUMENT_HOSTS.has(url.hostname) || isOnSite(url.hostname, siteHost))) {
     throw new DocumentExtractionError('host_not_allowed', `document host is not on the allowlist`);
   }
   return url;
 }
+
+const isOnSite = (host: string, siteHost: string | null): boolean =>
+  siteHost !== null && PUBLIC_HOST.test(siteHost) && (host === siteHost || host.endsWith(`.${siteHost}`));
 
 /**
  * GET a document, following redirects by hand so every hop is re-checked against the allowlist
  * (`redirect: 'follow'` would let an allowed URL bounce anywhere). Retries only transport errors
  * and 408/429/5xx -- any other 4xx means the request itself is wrong.
  */
-export async function fetchDocument(raw: string): Promise<Response> {
-  let url = assertAllowedDocumentUrl(raw);
+export async function fetchDocument(raw: string, siteHost: string | null = null): Promise<Response> {
+  let url = assertAllowedDocumentUrl(raw, siteHost);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const response = await fetchWithRetry(url);
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       await response.body?.cancel();
       if (!location) throw new DocumentExtractionError('download_failed', `redirect without a location`);
-      url = assertAllowedDocumentUrl(new URL(location, url).toString());
+      url = assertAllowedDocumentUrl(new URL(location, url).toString(), siteHost);
       continue;
     }
     if (!response.ok) {
