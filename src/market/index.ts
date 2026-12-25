@@ -1,6 +1,6 @@
 /**
  * `market_document` tasks: one public document per task (an OGRA price publication, a PCGA arrivals
- * report, the SBP credit workbook, a PSX off-market report), read into rows the ingest API checks
+ * report, the SBP credit workbook, a PSX off-market report, a fund company's monthly report), read into rows the ingest API checks
  * again and applies.
  *
  * Every parser delivers rows only when the document's own arithmetic holds, and always returns the
@@ -8,13 +8,14 @@
  */
 import { DocumentExtractionError } from '../errors.js';
 import { downloadAndExtractDocument, downloadDocument, type ExtractedDocument, type OcrPolicy } from '../extraction.js';
+import { parseFundReports } from './fund-reports.js';
 import { parsePricePublication } from './ogra.js';
 import { parseCottonArrivals } from './pcga.js';
 import { parseOffMarket } from './psx-omts.js';
 import { sanityChecks } from './sanity.js';
 import { parseSbpCredit, readSbpWorkbook } from './sbp.js';
 
-export const MARKET_DATASETS = ['ogra-prices', 'pcga-cotton', 'sbp-credit', 'psx-off-market'] as const;
+export const MARKET_DATASETS = ['ogra-prices', 'pcga-cotton', 'sbp-credit', 'psx-off-market', 'fund-reports'] as const;
 export type MarketDataset = (typeof MARKET_DATASETS)[number];
 
 export type MarketRow = Record<string, string | number | null>;
@@ -78,6 +79,10 @@ export async function readMarketDocument(
       payload: finish({ dataset, asOf: out.asOf, rows: out.rows.map((r) => ({ ...r, season: out.season })), checks: out.checks }),
       document,
     };
+  }
+  if (dataset === 'fund-reports') {
+    const out = parseFundReports(document.text);
+    return { payload: finish({ dataset, asOf: out.asOf, rows: out.rows.map((r) => ({ ...r })), checks: out.checks }), document };
   }
   const out = parseOffMarket(document.text);
   return { payload: finish({ dataset, asOf: out.tradeDate, rows: out.rows.map((r) => ({ ...r })), checks: out.checks }), document };

@@ -16,7 +16,7 @@ stored credentials. Any authentication failure is a bare `401`/`403`.
 ## 1. Claim a task — `POST /api/v1/internal/extraction/claim`
 
 ```json
-{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 30 }
+{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 31 }
 ```
 
 `200` with one task, or `{ "data": { "task": null } }` when there is nothing to do. Every
@@ -187,8 +187,8 @@ What the API does again on its side, whatever the payload says:
 
 ### 2c. Market document
 
-A `market_document` task is one public document, read into rows. Its claim has `context: { "dataset": "ogra-prices" | "pcga-cotton" | "sbp-credit" | "psx-off-market" }` and a `sourceUrl` on one of the
-allowed hosts (`www.ogra.org.pk`, `www.pcga.org`, `www.sbp.org.pk`, `dps.psx.com.pk`). The new hosts are fetched under an honest
+A `market_document` task is one public document, read into rows. Its claim has `context: { "dataset": "ogra-prices" | "pcga-cotton" | "sbp-credit" | "psx-off-market" | "fund-reports" }` and a `sourceUrl` on one of the
+allowed hosts (`www.ogra.org.pk`, `www.pcga.org`, `www.sbp.org.pk`, `dps.psx.com.pk`, and for `fund-reports` the fund companies' sites listed in `src/http.ts`). The new hosts are fetched under an honest
 `CapitalistExtractor/1.0` user agent. **Deploy the API before this extractor runs**: an API that does not know the kind rejects the claim.
 
 ```json
@@ -209,6 +209,8 @@ allowed hosts (`www.ogra.org.pk`, `www.pcga.org`, `www.sbp.org.pk`, `dps.psx.com
   - `pcga-cotton`: `{ region: "punjab" | "sindh" | "pakistan", district, arrivals, pressed, soldTcp, soldExporters, soldTextiles, soldTotal, unsold, unginned, lastYearArrivals, flow, factories, season }` (bales).
   - `sbp-credit`: `{ series, period, value }`, month-end outstanding in million rupees.
   - `psx-off-market`: `{ section: "m2m" | "c2c", rowNo, buyerCode, sellerCode, memberCode, company, shares, rate, value }`.
+  - `fund-reports`: `{ fund, kind: "allocation" | "holding" | "sector", label, percent }`, percent of the fund's total assets, one
+    report covering every fund of a company. `asOf` is the last day of the report's month.
 - `checks` lists every arithmetic identity the parser ran (a printed total against its parts). **`rows` is empty whenever a check
   failed**: a document that does not add up is delivered as nothing, with the failed checks named. The API treats an empty result
   with a failed check as a rejection and keeps the reason; it does not retry a download that cannot change.
@@ -223,6 +225,8 @@ allowed hosts (`www.ogra.org.pk`, `www.pcga.org`, `www.sbp.org.pk`, `dps.psx.com
     sold = TCP + exporters + textiles, unsold = pressed − sold and unginned = arrivals − pressed, and its date falls in the printed
     season (June to May). A failed one empties `rows` like any other. `sanity:weekday` (an off-market report dated on a weekend)
     is the one advisory check: reported, rows still delivered.
+  - `fund-reports` has one check per fund page. A page whose asset allocation does not add up to 100% is an `advisory` failure:
+    that fund is left out, with its holdings and sectors, and the others are delivered.
 - The API validates every row again against its dataset's closed lists and re-adds the same totals before writing, and
   compares the document with the figures it already holds; one that disagrees is held for review rather than written.
 
