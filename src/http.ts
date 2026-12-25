@@ -13,6 +13,15 @@ export const ALLOWED_DOCUMENT_HOSTS: ReadonlySet<string> = new Set([
   'www.ogra.org.pk',
   'www.pcga.org',
   'www.sbp.org.pk',
+  // Fund companies' own monthly reports.
+  'hblasset.com',
+  'jsil.com',
+  'alhabibfunds.com',
+  'luckyinvestments.com.pk',
+  'www.akdinvestment.com',
+  'www.atlasfunds.com.pk',
+  'www.pqamcl.com',
+  'www.ublfunds.com.pk',
 ]);
 
 /** The PSX hosts keep the request headers they have always been fetched with. */
