@@ -76,9 +76,9 @@ const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp 
 /**
  * Any caption that ends in a section's name, whatever verb leads to it ("utilized in", "outflows from",
  * "(used)/generated in", "flows towards") and whatever OCR or a wrapped line made of it ("used in)
- * operating activities", "nancing activities"). Position decides whether it is the total (closingTotals).
+ * operating activities", "nancing activities"), or named for continuing operations (IML): any discontinued part breaks F4. Position decides whether it is the total (closingTotals).
  */
-const SECTION_CAPTION = /^(.*?)\b(operating|investing|(?:fi)?nancing) ?act[a-z]{4,9}(?: (?:\( ?)?[a-z]{1,2}(?: ?\))?)?$/u;
+const SECTION_CAPTION = /^(.*?)\b(operating|operational|investing|(?:fi)?nancing) ?act[a-z]{4,9}(?: (?:\( ?)?[a-z]{1,2}(?: ?\))?|(?: ?[-–] ?| )(?:from )?continuing(?: operations)?)?$/u;
 /** The words before the section's name say it is the net figure: "net cash", "total cash", and OCR's "not cash", "nel cash". */
 const NET_LEAD = /^(?:[a-z]{1,5} |net)c[a-z]{2}h/u;
 /** "increase", "decrease" and what OCR makes of them ("Decrase"). */
@@ -273,7 +273,7 @@ export function placeRows(rows: StatementRow[]): Map<string, Placement> {
       else if (/^(?:(?:non[- ]?current |current |fixed |propert(?:y|ies) and )?assets)$/u.test(heading)) side = 'assets';
       // "FIXED ASSETS" over the first of the non-current lines (POL) is no heading for them all.
       if (heading === 'fixed assets' && under !== 'non_current_assets') under = undefined;
-      if (/operating activities/u.test(heading)) section = 'operating';
+      if (/operat(?:ing|ional) activities/u.test(heading)) section = 'operating';
       if (/investing activities/u.test(heading)) section = 'investing';
       if (/financing activities/u.test(heading)) section = 'financing';
     }
@@ -336,7 +336,7 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
     if (unmatched.includes(match.row)) unmatched.splice(unmatched.indexOf(match.row), 1);
   }
   if (kind === 'cash_flow') for (const match of matches.filter(({ items }) => items.some((item) => SECTION_ITEM.test(item)))) {
-    const total = totalUnderPartTotal(rows, match.row);
+    const total = totalUnderPartTotal(rows, match.row, matches);
     if (!total) continue;
     unmatched.push(match.row);
     match.row = total;
@@ -453,7 +453,7 @@ function closingTotals(rows: StatementRow[], matches: Match[]): Match[] {
     const section = placed.get(row.id)?.section;
     if (section && !normalizeLabel(row.label) && closesSection(rows[index + 1])) return taken.has(SECTION_TOTAL[section]) ? [] : [{ row, item: SECTION_TOTAL[section], net: false, closes: true }];
     const [, lead = '', name = ''] = SECTION_CAPTION.exec(normalizeLabel(row.label)) ?? [];
-    const item = SECTION_TOTAL[name === 'nancing' ? 'financing' : (name as Section)];
+    const item = SECTION_TOTAL[({ nancing: 'financing', operational: 'operating' } as const)[name] ?? (name as Section)];
     if (!name || taken.has(item) || /\b(?:other|before|after)\b/u.test(lead) || !row.values.some((value) => value !== null)) return [];
     return [{ row, item, net: NET_LEAD.test(lead), closes: closesSection(rows[index + 1]) }];
   });
@@ -478,9 +478,10 @@ const SECTION_ITEM = /^cash_from_(?:operations|investing|financing)$/u;
  * R15: FECM captions only the last part of its operating section "Net cash used in operating
  * activities" and prints the section's total under it with no caption. The captioned row is a part
  * when the uncaptioned line right under it closes the section and, in every column, is that row
- * plus one earlier line of the statement.
+ * plus one earlier line of the statement. When that line is another section's total, it is a
+ * running total instead (TSMF: operating and investing together, under the investing total).
  */
-function totalUnderPartTotal(rows: StatementRow[], captioned: StatementRow): StatementRow | undefined {
+function totalUnderPartTotal(rows: StatementRow[], captioned: StatementRow, matched: Match[]): StatementRow | undefined {
   const index = rows.indexOf(captioned);
   const total = rows[index + 1];
   if (!total || normalizeLabel(total.label) || !(closesSection(rows[index + 2]) || SECTION_NAME.test(normalizeLabel(rows[index + 2]?.label ?? '')))) return undefined;
@@ -488,10 +489,12 @@ function totalUnderPartTotal(rows: StatementRow[], captioned: StatementRow): Sta
     const [a, b] = [captioned.values[column] ?? null, part.values[column] ?? null];
     return value !== null && a !== null && b !== null && Math.abs(a + b - value) <= 1;
   });
-  return rows.slice(0, index).some(adds) ? total : undefined;
+  const parts = rows.slice(0, index).filter(adds);
+  const running = matched.some((match) => parts.includes(match.row) && match.items.some((item) => SECTION_ITEM.test(item)));
+  return parts.length > 0 && !running ? total : undefined;
 }
 
-const SECTION_NAME = /(?:operating|investing|financing) activities/u;
+const SECTION_NAME = /(?:operating|operational|investing|financing) activities/u;
 
 /** The net change in cash and the exchange difference: lines of the statement, not of any section. */
 const belowSections = (row: StatementRow) => [NET_CHANGE, EXCHANGE].some((line) => line.test(normalizeLabel(row.label)));

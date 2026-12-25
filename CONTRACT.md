@@ -16,7 +16,7 @@ stored credentials. Any authentication failure is a bare `401`/`403`.
 ## 1. Claim a task — `POST /api/v1/internal/extraction/claim`
 
 ```json
-{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 29 }
+{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 30 }
 ```
 
 `200` with one task, or `{ "data": { "task": null } }` when there is nothing to do. Every
@@ -237,13 +237,14 @@ task may be downloaded from (with its subdomains, https only), and `context.comp
 
 ```json
 {
-  "schemaVersion": 1, "taskId": "9022", "leaseToken": "<64 hex>", "extractorVersion": 29, "outcome": "extracted",
+  "schemaVersion": 1, "taskId": "9022", "leaseToken": "<64 hex>", "extractorVersion": 30, "outcome": "extracted",
   "document": { "kind": "pdf", "contentType": "application/pdf", "method": "pdftotext", "pageCount": 180, "confidence": 0.85 },
   "companyReport": {
     "shareholding": {
       "asOf": "2026-06-30", "totalShares": 1000000, "page": 171,
       "rows": [ { "group": "directors", "shares": 600000, "holders": 7 }, { "group": "public", "shares": 400000, "holders": 1200 } ]
     },
+    "namedHolders": { "totalShares": 1000000, "holders": [ { "name": "Example Foundation", "shares": 400000 } ] },
     "authorisedCapital": 20000000,
     "employees": { "atYearEnd": 310, "average": 305, "previous": 298 }
   }
@@ -255,6 +256,8 @@ Each part is `null` when the report does not print it, or prints it without its 
 - `shareholding`: the rows add up to exactly `totalShares`, a total the page prints; every percentage printed beside a row agrees.
   A table with no total line has to give back all its printed percentages instead. `group` is one of `HOLDER_GROUPS`
   (`src/shareholding.ts`). `holders` and `asOf` are `null` when not printed.
+- `namedHolders`: companies, funds and public bodies by name, largest first, and private persons only from 5% of the shares.
+  A name is there because its printed percentage is its shares over `totalShares`, or its list makes the sum printed below it.
 - `authorisedCapital` (rupees): number of shares times face value makes the printed amount, for every class of share.
 - `employees`: the company's own staff, not its group's. The average printed beside it is close to it, or (`average` is `null`)
   permanent and contract staff add up to it. `previous` is last year's count as this report repeats it.
