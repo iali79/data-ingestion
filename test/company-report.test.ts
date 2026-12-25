@@ -68,6 +68,68 @@ describe('parseShareholding', () => {
     expect(parseShareholding(pages(table))?.totalShares).toBe(10_000_000);
     expect(parseShareholding(pages(table.replace('300,000', '310,000')))).toBeNull();
   });
+
+  describe('layouts a plain reading misses', () => {
+    const groups = (text: string) => Object.fromEntries(parseShareholding(pages(text))?.rows.map((row) => [row.group, row.shares]) ?? []);
+    const EXPECTED = { directors: 5_000_000, associated: 2_000_000, nit_icp: 500_000, banks: 300_000, insurance: 200_000, public: 2_000_000 };
+
+    it('takes shares printed after their percentage', () => {
+      expect(groups(`
+  Categories of shareholders                          Holders     Percentage     Shares held
+  Directors, Chief Executive Officer and family            4         50.00        5,000,000
+  Banks, DFIs and NBFIs                                    2         30.00        3,000,000
+  General public                                         850         20.00        2,000,000
+  Total                                                  856        100.00       10,000,000
+`)).toEqual({ directors: 5_000_000, banks: 3_000_000, public: 2_000_000 });
+    });
+
+    it('mends figures broken by a space or with a footnote number stuck to them', () => {
+      expect(groups(PATTERN.replace('  5,000,000  ', '  5 ,000,000  ').replace('  300,000 ', '  3 00,000 ').replace('  5.00', '  5 .00'))).toEqual(EXPECTED);
+      expect(groups(`
+  Categories of shareholders                          Holders        Shares held      Percentage
+  Directors, Chief Executive Officer and family            4         500,000,000         50.00
+  Associated companies, undertakings                       1        2300,000,000         30.00
+  General public                                         850         200,000,000         20.00
+  Total                                                  855       1,000,000,000        100.00
+`)).toEqual({ directors: 500_000_000, associated: 300_000_000, public: 200_000_000 });
+    });
+
+    it('joins a heading broken over two lines to the figure on the second', () => {
+      expect(groups(PATTERN.replace('  Banks, DFIs and NBFIs                                    2 ', '  Banks, development finance institutions, non-banking\n  finance companies                                       20 '))).toEqual(EXPECTED);
+    });
+
+    it('reads a table printed to the right of the list of holdings by size', () => {
+      const [, , , ...rows] = PATTERN.split('\n');
+      const sizes = rows.map((row, i) => `     ${100 + i}      ${i * 1000 + 1}   to   ${i * 1000 + 1000}      ${(50_000 + i * 1000).toLocaleString('en-US')}`.padEnd(70) + row);
+      expect(groups(['  Pattern of shareholding as at June 30, 2026', ...sizes].join('\n'))).toEqual(EXPECTED);
+    });
+
+    it('keeps foreign companies and foreign individuals apart from the local ones', () => {
+      expect(groups(`
+  Categories of shareholders                          Holders        Shares held      Percentage
+  Directors, Chief Executive Officer and family            4           5,000,000         50.00
+  General public
+     Local                                               850           2,000,000         20.00
+     Foreign
+       Individuals                                        10             500,000          5.00
+       Companies                                           3           1,500,000         15.00
+  Joint stock companies                                    7           1,000,000         10.00
+  Total                                                  874          10,000,000        100.00
+`)).toEqual({ directors: 5_000_000, public: 2_000_000, public_foreign: 500_000, foreign: 1_500_000, companies: 1_000_000 });
+    });
+
+    it('counts the kinds listed under "Others" once', () => {
+      expect(groups(`
+  Categories of shareholders                          Holders        Shares held      Percentage
+  Directors, Chief Executive Officer and family            4           5,000,000         50.00
+  General public                                         850           2,000,000         20.00
+  Others                                                  12           3,000,000         30.00
+     Joint stock companies                                 7           1,000,000         10.00
+     Charitable trusts                                     5           2,000,000         20.00
+  Total                                                  866          10,000,000        100.00
+`)).toEqual({ directors: 5_000_000, public: 2_000_000, companies: 1_000_000, others: 2_000_000 });
+    });
+  });
 });
 
 describe('readAsOf', () => {

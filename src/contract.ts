@@ -17,7 +17,7 @@ import type { Shareholding } from './shareholding.js';
 import type { MarketDataset, MarketDocumentPayload } from './market/index.js';
 
 export const SCHEMA_VERSION = 1;
-export const EXTRACTOR_VERSION = 24;
+export const EXTRACTOR_VERSION = 25;
 
 export const LIMITS = {
   lines: 400,
