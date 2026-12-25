@@ -13,11 +13,12 @@ import type { MeetingCandidate } from './meeting.js';
 import type { InsiderTransactionCandidate } from './insider.js';
 import type { PayoutCandidate } from './payout.js';
 import type { EmployeeCount } from './company-facts.js';
+import type { NamedHolders } from './holders.js';
 import type { Shareholding } from './shareholding.js';
 import type { MarketDataset, MarketDocumentPayload } from './market/index.js';
 
 export const SCHEMA_VERSION = 1;
-export const EXTRACTOR_VERSION = 29;
+export const EXTRACTOR_VERSION = 30;
 
 export const LIMITS = {
   lines: 400,
@@ -130,6 +131,7 @@ export interface InsiderTransactionPayload {
 export interface CompanyReportPayload {
   shareholding: Shareholding | null;
   /** Rupees. */
+  namedHolders: NamedHolders | null;
   authorisedCapital: number | null;
   employees: EmployeeCount | null;
 }

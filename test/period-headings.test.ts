@@ -53,3 +53,32 @@ describe('a cash flow total named for continuing operations', () => {
     ]).cash_from_operations).toBe('Net cash generated from operating activities');
   });
 });
+
+describe('the total of a cash flow section', () => {
+  const row = (label: string, figure: string, headings: string[] = [], id = label || 'uncaptioned') => ({ id, page: 1, label, cells: [figure], values: [parseFigure(figure)], note: null, headings, ocr: false });
+  const totals = (rows: ReturnType<typeof row>[]) =>
+    Object.fromEntries(matchRows('cash_flow', rows as never).matches.filter(({ items: [item] }) => /^cash_from/u.test(item!)).map((match) => [match.items[0], match.row.values[0]]));
+
+  it('is not the running total of two sections printed under it', () => {
+    expect(totals([
+      row('Receipts', '800', ['CASH FLOW FROM OPERATING ACTIVITIES']),
+      row('Net cash (outflow)/inflow from operating activities', '800'),
+      row('Plant sold', '300', ['CASH FLOW FROM INVESTING ACTIVITIES']),
+      row('Net cash (outflow)/inflow from investing activities', '300'),
+      row('', '1,100'),
+      row('Dividend', '(200)', ['CASH FLOW FROM FINANCING ACTIVITIES']),
+      row('Net cash used in financing activities', '(200)'),
+      row('Net increase in cash and cash equivalents', '900'),
+    ])).toEqual({ cash_from_operations: 800, cash_from_investing: 300, cash_from_financing: -200 });
+  });
+
+  it('may be named for operational activities', () => {
+    expect(totals([
+      row('Cash flows generated from operations', '900'),
+      row('Finance costs', '(100)', ['Payments for:']),
+      row('Net cash flows generated from / (used in) operational activities', '800'),
+      row('Plant bought', '(300)', ['CASH FLOWS FROM INVESTING ACTIVITIES']),
+      row('Net cash flows (used in) / generated from investing activities', '(300)'),
+    ])).toMatchObject({ cash_from_operations: 800, cash_from_investing: -300 });
+  });
+});

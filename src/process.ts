@@ -14,6 +14,7 @@ import {
 import { isBoardMeetingTitle, parseBoardMeeting } from './meeting.js';
 import { DOWNLOAD_MARKET_SOURCE, isMarketDataset, readMarketDocument, type MarketDocumentSource } from './market/index.js';
 import { printsName, readAuthorisedCapital, readEmployees } from './company-facts.js';
+import { readHolders } from './holders.js';
 import { parseShareholding } from './shareholding.js';
 import { isInsiderDisclosureTitle, parseInsiderDisclosure } from './insider.js';
 import { isPayoutNoticeTitle, parsePayoutNotice, PAYOUT_OCR } from './payout.js';
@@ -98,6 +99,7 @@ async function processCompanyReport(
 ): Promise<ResultPayload> {
   const { symbol, listedShares = null, siteHost = null, companyName } = task.context;
   const document = await documents.obtain(task.sourceUrl, { symbol, siteHost }, companyReportOcr(listedShares));
+  const shareholding = parseShareholding(document.pages, listedShares);
   // The table needs no name: its total is this company's own share count, or the platform refuses it.
   const itsOwn = !companyName || printsName(document.pages.slice(0, NAMED_WITHIN_PAGES).map((page) => page.text).join(' '), companyName);
   return {
@@ -105,7 +107,8 @@ async function processCompanyReport(
     outcome: 'extracted',
     document: summarizeDocument(document),
     companyReport: {
-      shareholding: parseShareholding(document.pages, listedShares),
+      shareholding,
+      namedHolders: readHolders(document.pages, shareholding?.totalShares ?? null, listedShares),
       authorisedCapital: itsOwn ? readAuthorisedCapital(document.pages) : null,
       employees: itsOwn ? readEmployees(document.pages) : null,
     },
