@@ -612,7 +612,17 @@ function identities(context: Context): Constraint[] {
       // A statement that nowhere names financing activities has two sections (FECM).
       const change = group.get('net_change_in_cash')?.cell;
       const financed = !change || context.tables[change.table]!.rows.some((row) => [row.label, ...row.headings].some((text) => /\bfinancing activit/u.test(normalizeLabel(text))));
-      const sections = ['cash_from_operations', 'cash_from_investing', ...(financed ? ['cash_from_financing'] : [])];
+      const every = ['cash_from_operations', 'cash_from_investing', ...(financed ? ['cash_from_financing'] : [])];
+      const read = every.filter((item) => group.has(item));
+      // A year with no financing prints its heading and no total (ARPAK, ASTM). Two sections that
+      // make up the net change by themselves prove each other; when they do not, the third is unread
+      // and nothing is said about them.
+      const makesUp = (items: string[]) => all(...items, 'net_change_in_cash')
+        && holds(context.tables, constraint('F4', 'F4', '', [...items.map((item) => t(item, 1)), t('net_change_in_cash', -1)]));
+      const alone = read.length === every.length - 1 && read.length > 1 && makesUp(read);
+      // An exchange line printed above the net change is one of its parts (APL), unless other lines beside it are not read (BOK).
+      const inside = group.has('fx_adjustments') && !!change && context.rowIndex(get('fx_adjustments').cell!) < context.rowIndex(change) && makesUp([...every, 'fx_adjustments']);
+      const sections = alone ? read : [...every, ...(inside ? ['fx_adjustments'] : [])];
       if (all(...sections, 'net_change_in_cash')) {
         const cells = sections.map((item) => get(item).cell!);
         const last = [...cells].sort((a, b) => context.rowIndex(b) - context.rowIndex(a))[0]!;

@@ -73,8 +73,14 @@ const CASH_HELD = 'cash (?:and|&) (?:cash equivalents?|bank balances?)';
 const FLOW_VERB = String.raw`\(? ?(?:generated|used in|from|inflow(?: from)?|outflow(?: from)?)\)?(?: from)?`;
 const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp => new RegExp(String.raw`^(?:(?:net|total) cash ?(?:flows? ?)?|net )${FLOW_VERB}(?: ?/ ?${FLOW_VERB})? (?:all )?${section} activities$`, 'u');
 
-/** A section's total printed without "net" ("Cash provided by operating activities"): only where it closes the section (closingTotals). */
-const PLAIN_SECTION_TOTAL = /^cash (?:flows? )?(?:provided|generated|used|from|\(?used)\)?.* (operating|investing|financing) activities$/u;
+/**
+ * Any caption that ends in a section's name, whatever verb leads to it ("utilized in", "outflows from",
+ * "(used)/generated in", "flows towards") and whatever OCR or a wrapped line made of it ("used in)
+ * operating activities", "nancing activities"). Position decides whether it is the total (closingTotals).
+ */
+const SECTION_CAPTION = /^(.*?)\b(operating|investing|(?:fi)?nancing) ?act[a-z]{4,9}(?: (?:\( ?)?[a-z]{1,2}(?: ?\))?)?$/u;
+/** The words before the section's name say it is the net figure: "net cash", "total cash", and OCR's "not cash", "nel cash". */
+const NET_LEAD = /^(?:[a-z]{1,5} |net)c[a-z]{2}h/u;
 /** "increase", "decrease" and what OCR makes of them ("Decrase"). */
 const RISE = String.raw`\(?(?:i\p{L}{1,4}cr\p{L}{2,6}|decr\p{L}{2,6})(?: in ?)?\)?`;
 /** The wordings are loose because the line is only published when it bridges opening and closing cash (F5) or adds up the sections (F4). */
@@ -97,6 +103,8 @@ const ATTRIBUTABLE = String.raw`(?:(?:share of )?(?:${PROFIT} )?attributable to:
 const SPREAD = String.raw`(?:mark[- ]?up|interest|return|profit)(?: ?/ ?(?:mark[- ]?up|interest|return|profit))*`;
 /** The Islamic-bank wording of the same pair of lines: financing income and the return paid on deposits. */
 const ISLAMIC_EARNED = String.raw`(?: on financings?,? investments?,? (?:and|&) placements)?`;
+
+const EXCHANGE = new RegExp(String.raw`^(?:net )?(?:foreign )?exchange (?:differences?|${GAIN_LOSS})(?: on (?:translating )?${CASH_HELD})?$|^e(?:ff|ﬀ)ects? of (?:foreign )?exchange rate changes|^e(?:ff|ﬀ)ects? of (?:movements?|changes?) in (?:foreign )?exchange rates?|^(?:currency|exchange) translation differences? on ${CASH_HELD}$|^exchange differences on translation of foreign operations$`, 'u');
 
 export const LABEL_RULES: Record<Statement, LabelRule[]> = {
   income: [
@@ -187,7 +195,7 @@ export const LABEL_RULES: Record<Statement, LabelRule[]> = {
     rule('debt_issued', /^(?:proceeds from |long[- ]term )?(?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?) (?:obtained|received|availed|drawn)$|^proceeds from (?:long[- ]term )?(?:financ(?:e|ing)|loans?|borrowings?)$/u, { section: 'financing' }),
     rule('cash_from_financing', sectionTotal('financing')),
     rule('net_change_in_cash', NET_CHANGE),
-    rule('fx_adjustments', new RegExp(String.raw`^(?:net )?(?:foreign )?exchange (?:differences?|${GAIN_LOSS})(?: on (?:translating )?${CASH_HELD})?$|^e(?:ff|ﬀ)ects? of (?:foreign )?exchange rate changes|^e(?:ff|ﬀ)ects? of (?:movements?|changes?) in (?:foreign )?exchange rates?|^(?:currency|exchange) translation differences? on ${CASH_HELD}$|^exchange differences on translation of foreign operations$`, 'u'), { outside: true }),
+    rule('fx_adjustments', EXCHANGE, { outside: true }),
     rule('cash_at_beginning', new RegExp(String.raw`${cashAt('(?:beginning|start)')}|^opening ${CASH_HELD}$|${cashOn('0?1(?:st)?')}`, 'u')),
     rule('cash_at_end', new RegExp(String.raw`${cashAt('(?:end|close)')}|^closing ${CASH_HELD}$|${cashOn('(?:28|29|30|31)(?:st|th)?')}|^${CASH_HELD} (?:as )?at (?:the )?(?:year|period|quarter) end(?:ed)?(?: \w+ \d{1,2},? 20\d{2})?$`, 'u')),
   ],
@@ -222,6 +230,9 @@ export function normalizeLabel(label: string): string {
     .replace(/\bnon - current\b/gu, 'non-current')
     // A font that maps its "ti" ligature to nothing: "Liabili\uFFFDes" (FCL).
     .replace(/(?<=\p{L})\uFFFD(?=\p{L})/gu, 'ti')
+    // The same ligature left as a space: "opera ng ac vi es" (AGL).
+    .replace(/\bopera (?=ng\b|ons?\b)|\binves (?=ng\b)/gu, (start) => `${start.trim()}ti`)
+    .replace(/\bac vi es\b/gu, 'activities')
     .replace(/\bequiv(?!alents?\b)[a-z]{3,8}\b/gu, 'equivalents')
     .replace(/\s+/gu, ' ')
     .trim();
@@ -321,7 +332,8 @@ export function matchRows(kind: Statement, rows: StatementRow[]): { matches: Mat
   }
   if (kind === 'cash_flow') for (const match of closingTotals(rows, matches)) {
     matches.push(match);
-    unmatched.splice(unmatched.indexOf(match.row), 1);
+    // A single line keeps its own item as well, so it may already be matched.
+    if (unmatched.includes(match.row)) unmatched.splice(unmatched.indexOf(match.row), 1);
   }
   if (kind === 'cash_flow') for (const match of matches.filter(({ items }) => items.some((item) => SECTION_ITEM.test(item)))) {
     const total = totalUnderPartTotal(rows, match.row);
@@ -431,15 +443,33 @@ export function isAuthorisedCapital(row: Pick<StatementRow, 'label' | 'headings'
  * The caption alone does not tell it from "Cash generated from operating activities" above the tax and
  * finance cost paid, so it is the total only as the section's last row, where no other row is.
  */
+const SECTION_TOTAL: Record<Section, string> = { operating: 'cash_from_operations', investing: 'cash_from_investing', financing: 'cash_from_financing' };
+
 function closingTotals(rows: StatementRow[], matches: Match[]): Match[] {
   const taken = new Set(matches.flatMap((match) => match.items));
-  return rows.flatMap((row, index) => {
-    const section = PLAIN_SECTION_TOTAL.exec(normalizeLabel(row.label))?.[1];
-    const next = rows[index + 1];
-    if (!section || taken.has(`cash_from_${section === 'operating' ? 'operations' : section}`) || matches.some((match) => match.row === row)) return [];
-    const closes = closesSection(next);
-    return closes ? [{ row, items: [`cash_from_${section === 'operating' ? 'operations' : section}`], rule: `the ${section} section's last row` }] : [];
+  const placed = placeRows(rows);
+  const captions = rows.flatMap((row, index) => {
+    // The sum under a section's last line, printed with no caption (DFSM).
+    const section = placed.get(row.id)?.section;
+    if (section && !normalizeLabel(row.label) && closesSection(rows[index + 1])) return taken.has(SECTION_TOTAL[section]) ? [] : [{ row, item: SECTION_TOTAL[section], net: false, closes: true }];
+    const [, lead = '', name = ''] = SECTION_CAPTION.exec(normalizeLabel(row.label)) ?? [];
+    const item = SECTION_TOTAL[name === 'nancing' ? 'financing' : (name as Section)];
+    if (!name || taken.has(item) || /\b(?:other|before|after)\b/u.test(lead) || !row.values.some((value) => value !== null)) return [];
+    return [{ row, item, net: NET_LEAD.test(lead), closes: closesSection(rows[index + 1]) }];
   });
+  // A section of a single line prints no total: that line is it (POL's financing is "Dividend paid").
+  const lines = (section: string) => rows.filter((row) => placed.get(row.id)?.section === section && row.values.some((value) => value !== null) && !belowSections(row));
+  const single = Object.entries(SECTION_TOTAL).flatMap(([section, item]) => {
+    const [only, ...others] = lines(section);
+    const alone = only && others.length === 0 && !taken.has(item) && !captions.some((caption) => caption.item === item) && closesSection(rows[rows.indexOf(only) + 1]);
+    return alone ? [{ row: only, items: [item], rule: 'the section\u2019s only line' }] : [];
+  });
+  return [...single, ...[...new Set(captions.map(({ item }) => item))].flatMap((item) => {
+    const named = captions.filter((caption) => caption.item === item);
+    const net = named.filter((caption) => caption.net);
+    const totals = net.length > 0 ? net : named.filter((caption) => caption.closes);
+    return totals.length === 1 && !matches.some((match) => match.row === totals[0]!.row) ? [{ row: totals[0]!.row, items: [item], rule: 'the section\u2019s only total' }] : [];
+  })];
 }
 
 const SECTION_ITEM = /^cash_from_(?:operations|investing|financing)$/u;
@@ -463,9 +493,12 @@ function totalUnderPartTotal(rows: StatementRow[], captioned: StatementRow): Sta
 
 const SECTION_NAME = /(?:operating|investing|financing) activities/u;
 
-/** Whether a section ends above this row: it opens the next one, or is the net change in cash. */
+/** The net change in cash and the exchange difference: lines of the statement, not of any section. */
+const belowSections = (row: StatementRow) => [NET_CHANGE, EXCHANGE].some((line) => line.test(normalizeLabel(row.label)));
+
+/** Whether a section ends above this row: it opens the next one, or is the net change in cash or the exchange difference printed before it (APL). */
 function closesSection(next: StatementRow | undefined): boolean {
-  return !!next && (next.headings.some((heading) => SECTION_NAME.test(normalizeLabel(heading))) || NET_CHANGE.test(normalizeLabel(next.label)));
+  return !!next && (next.headings.some((heading) => SECTION_NAME.test(normalizeLabel(heading))) || belowSections(next));
 }
 
 /** "Net decrease in cash and cash equivalents" over "during the year": a caption wrapped before its figures, the first line read as a heading. */

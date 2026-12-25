@@ -32,6 +32,44 @@ describe('a cash flow captioned by dates and without "net"', () => {
   });
 });
 
+describe('cash flow section totals under other wordings and layouts', () => {
+  const flow = (operating: StatementRow, investing: StatementRow[], financing: StatementRow[], change = '(870)') => [
+    row('Receipts from customers', ['1,200'], ['CASH FLOWS FROM OPERATING ACTIVITIES']),
+    row('Income tax paid', ['(200)']),
+    operating,
+    row('Property, plant and equipment', ['(500)'], ['CASH FLOWS FROM INVESTING ACTIVITIES']),
+    row('Interest received', ['30']),
+    ...investing,
+    ...financing,
+    row('Net decrease in cash and cash equivalents', [change]),
+  ];
+  const financing = [row('Finance cost paid', ['(400)'], ['CASH FLOWS FROM FINANCING ACTIVITIES']), row('Dividend paid', ['(1,000)'])];
+  const totals = { cash_from_operations: 1000, cash_from_investing: -470, cash_from_financing: -1400, net_change_in_cash: -870 };
+
+  it.each([
+    ['Cash generated from operating activities', 'Cash utilized in investing activities', 'Cash utilized in financing activities'],
+    ['Net cash inflows / (outflows) from operating activities', 'Net cash outflows from investing activities', 'Net cash (utilised) in / generated from financing activities'],
+    ['Net cash (used)/generated in operating activities', 'Not cash used in investing activities', 'Net cash from / (used in) nancing activities'],
+    ['Net cash generated from operating activities ( A )', 'Net cash flows towards investing activities ( B )', 'Net cash used in financing activities ( C )'],
+    ['Net cash from / (used in) opera ng ac vi es', 'Net cash (used in) / from inves ng ac vi es', 'Net cash from financing ac vi es'],
+    ['', '', ''],
+  ])('reads %j, %j and %j', (operating, investing, financed) => {
+    const rows = flow(row(operating, ['1,000']), [row(investing, ['(470)'])], [...financing, row(financed, ['(1,400)'])]);
+    expect(items('cash_flow', rows)).toMatchObject(totals);
+  });
+
+  it('takes the only line of a section as its total, and keeps what the line is', () => {
+    const rows = flow(row('Cash provided by operating activities', ['1,000']), [row('Cash used in investing activities', ['(470)'])], [row('Dividend paid', ['(1,400)'], ['CASH FLOWS FROM FINANCING ACTIVITIES'])]);
+    expect(items('cash_flow', rows)).toMatchObject({ ...totals, dividends_paid: -1400 });
+  });
+
+  it('takes neither of two net lines of one section, nor an insurer\'s "other operating activities"', () => {
+    const rows = flow(row('Net cash flow from other operating activities', ['1,000']), [row('Net cash utilized in investing activities', ['(500)']), row('Net cash utilised in investing activities', ['(470)'])], financing);
+    expect(items('cash_flow', rows)).not.toHaveProperty('cash_from_operations');
+    expect(items('cash_flow', rows)).not.toHaveProperty('cash_from_investing');
+  });
+});
+
 describe('a section total printed with no caption under a captioned part', () => {
   const rows = (total: string) => [
     row('Cash flows from operations', ['(868)', '20,880'], ['CASH FLOWS FROM OPERATING ACTIVITIES']),

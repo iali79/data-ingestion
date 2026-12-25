@@ -263,6 +263,27 @@ describe('identities per period', () => {
     expect(build([table('cash_flow', twoSections('(100)'))]).state(`F4 ${period}`)).toBe(false);
   });
 
+  it('F4 over the two sections that make up the change when the third is named but has no total', () => {
+    const period = '2025-06-30/12 unconsolidated';
+    const unread = (investing: string, change: string) => cashFlowRows().filter((item) => item.id !== 'f11').map((item) =>
+      item.id === 'f8' ? row('f8', item.label, [investing, '(800)']) : item.id === 'f12' ? row('f12', item.label, [change, '960']) : item);
+    expect(build([table('cash_flow', unread('(1,000)', '1,000'))]).state(`F4 ${period}`)).toBe(true);
+    // The two do not make up the change, so the third was missed: no verdict on the two.
+    expect(build([table('cash_flow', unread('(1,000)', '700'))]).state(`F4 ${period}`)).toBeUndefined();
+  });
+
+  it('F4 counts an exchange difference printed above the net change', () => {
+    const period = '2025-06-30/12 unconsolidated';
+    const at = cashFlowRows().findIndex((item) => item.id === 'f12');
+    const rows = cashFlowRows();
+    const change = rows[at]!;
+    const plus = (value: number | null, add: number) => (value! + add).toLocaleString('en-US');
+    rows.splice(at, 1, row('fx', 'Effect of exchange rate changes', ['7', '3']), row('f12', change.label, [plus(change.values[0]!, 7), plus(change.values[1]!, 3)]));
+    const found = build([table('cash_flow', rows)]);
+    expect(found.state(`F4 ${period}`)).toBe(true);
+    expect(found.byId.get(`F4 ${period}`)!.advisory).toBeUndefined();
+  });
+
   it('fails the identity a misread cell breaks', () => {
     const rows = incomeRows();
     rows[13] = row('i14', 'Profit for the year', ['1,780', '1,560']);
