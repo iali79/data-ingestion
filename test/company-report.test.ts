@@ -134,6 +134,20 @@ describe('parseShareholding', () => {
 `)).toEqual({ government: 5_000_000, directors: 500_000, associated: 2_500_000, funds: 200_000, public: 1_800_000 });
     });
 
+    it('knows a group by its less usual names', () => {
+      expect(groups(`
+  Categories of shareholders                          Holders        Shares held      Percentage
+  Sponsers                                                 1           3,000,000         30.00
+  Associatied companies                                    2           1,000,000         10.00
+  GoP's indirect holding                                   1             600,000          6.00
+  Foreign funds                                            3             700,000          7.00
+  Employee trusts/funds, etc.                             24             900,000          9.00
+  Public and other companies                              75             800,000          8.00
+  General public                                         850           3,000,000         30.00
+  Total                                                  956          10,000,000        100.00
+`)).toEqual({ sponsors: 3_000_000, associated: 1_000_000, government: 600_000, foreign: 700_000, others: 900_000, companies: 800_000, public: 3_000_000 });
+    });
+
     it('gives nothing when a large holder stands under a name it does not know', () => {
       const unknown = (shares: string, rest: string) => PATTERN.replace('  Insurance companies                                      1             200,000 ', `  Holders of record elsewhere                             20 ${shares.padStart(19)} `).replace('2,000,000         20.00\n  Total', `${rest}\n  Total`);
       expect(groups(unknown('200,000', '2,000,000         20.00'))).toMatchObject({ others: 200_000 });

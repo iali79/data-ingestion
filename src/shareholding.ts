@@ -34,19 +34,19 @@ const MIN_GROUPS = 3;
 const HEADINGS: Array<[HolderGroup, RegExp]> = [
   ['ten_percent', /^(major )?(share ?holders?|holders?|persons?|shareholding|holding|members?)\b.{0,60}?\b(5|10|five|ten)(\.0+)?\s*(%|per ?cent)|^(share ?holders? )?(more than|10 ?%|5 ?%)/],
   ['directors', /^(directo(r|rs|s)\b(?! general)|chief executive|ceo\b|c\.e\.o|spouses?\b)/],
-  ['sponsors', /^sponsors?\b/],
-  ['associated', /^(associate[ds]? (compan|under)|related part|holding compan|parent compan|undertakings? and related)/],
+  ['sponsors', /^spons[oe]rs?\b/],
+  ['associated', /^(associat[a-z]* (compan|under)|related part|holding compan|parent compan|undertakings? and related)/],
   ['executives', /^(executives?\b|employees\b)/],
   ['nit_icp', /^(nit\b|n\.i\.t|icp\b|national investment trust|investment corporation of pak|investmetn corporation)/],
-  ['government', /^(public sector|govt\b|government( (of|institution|compan|bod|holding)|:?$)|federal government|state owned|president of (the islamic republic of )?pakistan|ministry of)/],
+  ['government', /^(public sector|govt\b|gop\b|government( (of|institution|compan|bod|holding)|:?$)|federal government|state owned|president of (the islamic republic of )?pakistan|ministry of)/],
   ['banks', /^(banks?(,| &| and\b| dev| dfi|\/|$|\s*$)|commercial banks|development fin|financial institution|nbfcs?\b|nbfis?\b|dfis?\b|non[- ]banking|leasing compan)/],
   ['insurance', /^insurance compan(y|ies)\b(?!.*\b(ltd|limited)\b)|^takaful/],
   ['funds', /^(m[ou]dara?bah?s?\b(?!.*\b(ltd|limited)\b)|mutu?al (& other |and other )?funds?\b|provident funds? ?&|(pension |investment )?funds?$)/],
-  ['foreign', /^(foreign (compan|invest|share|entit|corp|institution)|foreigners?\b|foreingers?\b|non[- ]?residents?\b)/],
+  ['foreign', /^(foreign (compan|funds?\b|invest|share|entit|corp|institution)|foreigners?\b|foreingers?\b|non[- ]?residents?\b)/],
   ['public_foreign', /^((general )?public.{0,25}foreign|individuals?.{0,15}foreign)/],
-  ['public', /^(general public|public\b|individuals?\b|local individuals?)/],
-  ['companies', /^((others? - )?joint stock|other compan|companies\b|investment compan|corporate bod|private limited|public limited|limited compan)/],
-  ['others', /^(others?\b|trusts?\b|charitable|co-?operative|miscellaneous|pension funds?|provident|gratuity|abandoned)/],
+  ['public', /^(general public|public\b(?! and other compan)|individuals?\b|local individuals?)/],
+  ['companies', /^(public and other compan|(others? - )?joint stock|other compan|companies\b|investment compan|corporate bod|private limited|public limited|limited compan)/],
+  ['others', /^(others?\b|trusts?\b|charitable|co-?operative|miscellaneous|(employees?'? )?(trusts?|retirement|pension) ?\/? ?funds?|employees?'? trusts?|strategic invest|ex-? ?employees|provident|gratuity|abandoned)/],
 ];
 const FOREIGN_LINE = /^(foreign(er)?s?|non[- ]?residents?)\b(?!.*(compan|invest|corp|institution))/;
 /** Local by definition, so they end a list of foreign holders. */
@@ -108,7 +108,7 @@ function readLine(raw: string, loose = false): Line {
       words.push(token);
     }
   }
-  return { label: words.join(' ').toLowerCase().replace(/[’`]/g, "'").replace(/^[-*•:.& ]+|^[a-z] ?[-:] ?(?=[a-z]{4})/g, '').replace(/^shares held by (the )?/, '').trim(), integers, percent };
+  return { label: words.join(' ').toLowerCase().replace(/[’`]/g, "'").replace(/^[-*•:.&/ ]+|^[a-z] ?[-:] ?(?=[a-z]{4})/g, '').replace(/^shares held by (the )?/, '').trim(), integers, percent };
 }
 
 interface Figure {
@@ -252,7 +252,7 @@ function balance(found: Found[], total: number): ShareholdingRow[] | null {
   };
   walk(0, total, []);
   if (solutions.length !== 1) return null;
-  const unnamed = solutions[0]!.reduce((sum, { shares }, i) => sum + (groupOf(found[i]!.heading) === null && !found[i]!.part ? shares : 0), 0);
+  const unnamed = solutions[0]!.reduce((sum, { shares }, i) => sum + (groupOf(found[i]!.heading.trim()) === null && !found[i]!.part ? shares : 0), 0);
   if (unnamed > total * MAX_UNNAMED) return null;
 
   const rows = new Map<HolderGroup, ShareholdingRow>();
