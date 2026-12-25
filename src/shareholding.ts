@@ -35,23 +35,27 @@ const HEADINGS: Array<[HolderGroup, RegExp]> = [
   ['ten_percent', /^(major )?(share ?holders?|holders?|persons?|shareholding|holding|members?)\b.{0,60}?\b(5|10|five|ten)(\.0+)?\s*(%|per ?cent)|^(share ?holders? )?(more than|10 ?%|5 ?%)/],
   ['directors', /^(directors?\b|chief executive|ceo\b|c\.e\.o|spouses?\b)/],
   ['sponsors', /^sponsors?\b/],
-  ['associated', /^(associated (compan|under)|related part|holding compan|parent compan|undertakings? and related)/],
+  ['associated', /^(associated? (compan|under)|related part|holding compan|parent compan|undertakings? and related)/],
   ['executives', /^(executives?\b|employees\b)/],
   ['nit_icp', /^(nit\b|n\.i\.t|icp\b|national investment trust|investment corporation of pak|investmetn corporation)/],
-  ['government', /^(public sector|government (of|institution|compan|bod|holding)|federal government|state owned)/],
+  ['government', /^(public sector|government( (of|institution|compan|bod|holding)|:?$)|federal government|state owned)/],
   ['banks', /^(banks?(,| &| and\b| dev| dfi|\/|$|\s*$)|commercial banks|development fin|financial institution|nbfcs?\b|nbfis?\b|dfis?\b|non[- ]banking|leasing compan)/],
   ['insurance', /^insurance compan(y|ies)\b(?!.*\b(ltd|limited)\b)|^takaful/],
-  ['funds', /^(modarabas?\b(?!.*\b(ltd|limited)\b)|mutual funds?\b|provident funds? ?&|pension funds?$|investment funds?$)/],
-  ['foreign', /^(foreign (compan|invest|share|entit|corp|institution)|foreigners?\b|non[- ]?residents?\b)/],
+  ['funds', /^(modara?bas?\b(?!.*\b(ltd|limited)\b)|mutual funds?\b|provident funds? ?&|pension funds?$|investment funds?$)/],
+  ['foreign', /^(foreign (compan|invest|share|entit|corp|institution)|foreigners?\b|foreingers?\b|non[- ]?residents?\b)/],
   ['public_foreign', /^((general )?public.{0,25}foreign|individuals?.{0,15}foreign)/],
   ['public', /^(general public|public\b|individuals?\b|local individuals?)/],
   ['companies', /^(joint stock|other compan|companies\b|investment compan|corporate bod|private limited|public limited|limited compan)/],
   ['others', /^(others?\b|trusts?\b|charitable|co-?operative|miscellaneous|pension funds?|provident|gratuity|abandoned)/],
 ];
-const FOREIGN_LINE = /^(foreign(er)?s?|non[- ]?residents?)\b(?!.*(compan|invest|corp))/;
+const FOREIGN_LINE = /^(foreign(er)?s?|non[- ]?residents?)\b(?!.*(compan|invest|corp|institution))/;
+/** Local by definition, so they end a list of foreign holders. */
+const LOCAL_COMPANIES = /^(joint stock|other compan)/;
 const LOCAL_LINE = /^(locals?|residents?|pakistani)\b/;
-const TOTAL_LINE = /^(grand )?totals?\b/;
-const TITLE = /(pattern|categor(y|ies)|catagor(y|ies)|composition|classification) of (the )?(share ?hold|holding of shares)|pattern of holding/gi;
+/** The rest of a heading broken over two lines ("Banks, development finance institutions, non-banking / finance companies"). */
+const HEADING_REST = /^(financ|banking|institut|undertakings?\b|related\b|part(y|ies)\b|their\b|spouses?\b|minor\b|takaful|companies,)/;
+const TOTAL_LINE = /^((grand|company) )?totals?\b/;
+const TITLE = /(pattern|categor(y|ies)|catagor(y|ies)|composition|classification) of (the )?(share ?hold|holding of shares)|pattern of holding|share ?holders?['’]? categor(y|ies)/gi;
 
 interface Line {
   /** The words before the figures, lower-cased, without a serial number. */
@@ -63,11 +67,20 @@ interface Line {
 const INTEGER = /^\(?\d{1,3}(,\d{2,3})+\)?$|^\d+$/;
 const DECIMAL = /^\d{1,3}(\.\d+)?%$|^\d{0,3}\.\d+%?$/;
 
-const NUMBERING = /^(\(?(\d{1,2}(\.\d{1,2})+\.?|[ivx]{1,5}[.)]+|\d{1,2}|[a-z] ?[.)])\)?[.)]?(\s*-\s*|\s+|(?<=[.)]))|[-*•]\s*)(?=\S*[A-Za-z(])/i;
+const NUMBERING = /^(\(?(\d{1,2}(\.\d{1,2})+\.?|[ivx]{1,5}[.)]+|\d{1,2}|[a-z] ?[.)])\)?[.)]?(\s*-\s*|\s+|(?<=[.)]))|[-*•]\s*|o\s{2,})(?=\S*[A-Za-z(])/i;
 
-/** Splits a printed line at its wide gaps into words and figures. */
-function readLine(raw: string): Line {
-  let text = raw.replace(/[|\t]/g, '  ').replace(/[–—]/g, '-')
+/** A figure broken by a stray space ("5 ,715,463", "0 .07", "5 97,751") or with a footnote number stuck to it ("2116,397,592"). */
+const mendFigures = (raw: string): string => raw
+  .replace(/(\d) (?=[,.]\d|%)/g, '$1')
+  .replace(/(?<=\s{2}\d{1,2}) (?=\d{1,2},\d{3}\b)/g, '')
+  .replace(/(?<=\s)\d(?=\d{3},\d{3}\b)/g, '');
+
+/**
+ * Splits a printed line at its wide gaps into words and figures. `loose` also mends broken figures and
+ * takes shares printed after their percentage.
+ */
+function readLine(raw: string, loose = false): Line {
+  let text = (loose ? mendFigures(raw) : raw).replace(/[|\t]/g, '  ').replace(/[–—]/g, '-')
     .replace(/\b(holding|holders?|than|over|held|of) (5|10)(\.0+)? ?%/gi, '$1 $2 percent').trim();
   // "2.3.8 - A. General Public", "vi) Banks", "5.4 Banks", "9 General Public": the numbering is not a figure.
   for (let i = 0; i < 3; i++) text = text.replace(NUMBERING, '');
@@ -82,8 +95,8 @@ function readLine(raw: string): Line {
     } else if (DECIMAL.test(token) && !/^\d+$/.test(token)) {
       percent = Number(token.replace('%', ''));
       figures = true;
-      // What follows a percentage belongs to another column of the page.
-      break;
+      // What follows a percentage belongs to another column of the page, unless the shares are still to come.
+      if (!loose || integers.length > 1) break;
     } else if (/^-+$/.test(token) && (figures || words.length > 0) && / {2,}-+( |$)/.test(text)) {
       integers.push(0);
       figures = true;
@@ -115,6 +128,8 @@ interface Found {
   /** Set on "General public" when its local and foreign parts follow: its own figure is then their sum, or one of them. */
   parts: boolean;
   part: boolean;
+  /** Lines below a group that already has its figure: usually its members. */
+  extra?: boolean;
 }
 
 const groupOf = (label: string): HolderGroup | null => HEADINGS.find(([, pattern]) => pattern.test(label))?.[0] ?? null;
@@ -134,6 +149,8 @@ function readGroups(lines: Line[]): { found: Found[]; totals: number[] } {
   const totals: number[] = [];
   let current: Found | null = null;
   let publicSeen = false;
+  /** Under "Foreign:" the individuals and companies listed next are the foreign ones. */
+  let foreignSection = false;
 
   for (const line of lines) {
     const figure = sharesOf(line);
@@ -154,6 +171,11 @@ function readGroups(lines: Line[]): { found: Found[]; totals: number[] } {
       const last = found.at(-1);
       if (last?.group === 'public' && !last.part) last.parts = true;
       group = part;
+      foreignSection = part === 'public_foreign' && !figure;
+    } else if (group) {
+      if (foreignSection && group === 'public') group = 'public_foreign';
+      else if (foreignSection && group === 'companies' && !LOCAL_COMPANIES.test(line.label)) group = 'foreign';
+      else foreignSection = false;
     }
     // Under a heading with no figure of its own, "Directors' spouses" is one more line of the directors.
     if (group && !part && current && group === current.group && figure && current.options.length === 0) {
@@ -161,6 +183,14 @@ function readGroups(lines: Line[]): { found: Found[]; totals: number[] } {
       current.itemHolders += figure.holders ?? 1;
       continue;
     }
+    if (!part && current && figure && current.options.length === 0 && current.items === 0 && HEADING_REST.test(line.label) && (!group || group === current.group || group === 'companies')) {
+      current.heading += ` ${line.label}`;
+      current.options.push(figure);
+      continue;
+    }
+    // "Director's Spouse" inside the directors' own list.
+    const last = found.findLast((f) => !f.extra);
+    if (group === 'directors' && !figure && last?.group === group && last.options.some((o) => o.percent != null)) continue;
     // Someone named is one holder, or a few accounts of his; a line for many is a group we have no name for.
     if (!group && line.label !== '' && figure && (figure.holders ?? 0) > 9 && current?.group !== 'others') group = 'others';
     if (group) {
@@ -172,7 +202,11 @@ function readGroups(lines: Line[]): { found: Found[]; totals: number[] } {
     if (!current) continue;
     if (figure) {
       if (line.label === '') current.options.push(figure);
-      else {
+      else if (current.options.some((o) => o.percent != null || o.holders !== null) && current.items === 0 && (figure.percent != null || figure.holders !== null)) {
+        // The group already has its figure: this line is part of it, or a group under a name we do not know.
+        current = { group: 'others', heading: line.label, options: [], items: figure.shares, itemHolders: figure.holders ?? 1, parts: true, part: false, extra: true };
+        found.push(current);
+      } else {
         current.items += figure.shares;
         current.itemHolders += figure.holders ?? 1;
       }
@@ -180,6 +214,10 @@ function readGroups(lines: Line[]): { found: Found[]; totals: number[] } {
       current.heading += ` ${line.label}`;
     }
   }
+  // "Others 3,824,444" with its own kinds listed below it: the kinds are counted, not both.
+  const othersAt = found.findIndex((f) => /^others?\b/.test(f.heading) && f.options.length > 0);
+  const kinds = othersAt < 0 ? 0 : found.slice(othersAt + 1).reduce((sum, f) => sum + (f.options[0]?.shares ?? f.items), 0);
+  if (kinds > 0 && found[othersAt]!.options.some((o) => o.shares === kinds)) found[othersAt]!.parts = true;
   return { found, totals };
 }
 
@@ -225,7 +263,7 @@ function balance(found: Found[], total: number): ShareholdingRow[] | null {
 /** "Banks, DFIs, insurance companies, takaful and modarabas" printed as one group is not the banks alone. */
 function finalGroup({ group, heading }: Found): HolderGroup {
   if (!['banks', 'insurance', 'funds'].includes(group)) return group;
-  const kinds = [/bank|dfi|nbf|financ/, /insurance|takaful/, /modaraba|mutual fund/].filter((kind) => kind.test(heading)).length;
+  const kinds = [/bank|dfi|nbf|financ/, /insurance|takaful/, /modara?ba|mutual fund/].filter((kind) => kind.test(heading)).length;
   return kinds >= 2 ? 'financials' : group;
 }
 
@@ -268,19 +306,47 @@ export interface ReadablePage {
   text: string;
 }
 
+/** Room for the serial number printed before a label. */
+const NUMBERING_WIDTH = 6;
+
+/**
+ * Where a second table starts to the right of this one: columns at which several lines begin a new run
+ * of words after a wide gap.
+ */
+function rightTables(rows: string[]): number[] {
+  const starts = new Map<number, number>();
+  for (const row of rows.slice(0, 60)) {
+    for (const match of row.matchAll(/ {3,}(?=(?:\d{1,3} +)?\S*[A-Za-z]{3})/g)) {
+      const column = match.index + match[0].length;
+      if (column > 50) starts.set(column, (starts.get(column) ?? 0) + 1);
+    }
+  }
+  const words = [...starts].filter(([, count]) => count >= 4).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([column]) => column);
+  // The usual neighbour is the list of holdings by size ("754   1   to   100   22,270").
+  const sizeColumns = rows.slice(0, 60).map((row) => row.search(/(?<= {3})[\d,]+ {2,}[\d,]+ +to +[\d,]+/i)).filter((column) => column > 50);
+  return sizeColumns.length >= 4 ? [...words, Math.min(...sizeColumns)] : words;
+}
+
+/** The table as plainly printed, or failing that as a looser reading makes it; the total proves either. */
 export function parseShareholding(pages: ReadablePage[]): Shareholding | null {
+  return findShareholding(pages, false) ?? findShareholding(pages, true);
+}
+
+function findShareholding(pages: ReadablePage[], loose: boolean): Shareholding | null {
   const readings: Shareholding[] = [];
   for (const [i, page] of pages.entries()) {
     const rows = page.text.split('\n');
     const starts = rows.flatMap((row, line) => [...row.matchAll(TITLE)].map((m) => ({ line, column: m.index })));
-    if (starts.length === 0 && new Set(rows.map((row) => groupOf(readLine(row).label)).filter(Boolean)).size < MIN_GROUPS) continue;
+    if (starts.length === 0 && new Set(rows.map((row) => groupOf(readLine(row, loose).label)).filter(Boolean)).size < MIN_GROUPS) continue;
     for (const { line, column } of starts.length > 0 ? starts : [{ line: 0, column: 0 }]) {
       // A title far to the right heads the second of two tables printed side by side.
-      for (const left of column > 40 ? [0, Math.max(0, column - 12)] : [0]) {
+      const windows: Array<[number, number?]> = column > 40 ? [[0], [Math.max(0, column - 12)]] : [[0]];
+      if (loose) windows.push(...rightTables(rows.slice(line)).flatMap((second): Array<[number, number?]> => [[0, second], [second - NUMBERING_WIDTH]]));
+      for (const [left, right] of windows) {
         // The table can run on to the next page.
         for (const follow of [0, 1, 2]) {
           const text = [rows.slice(line), ...pages.slice(i + 1, i + 1 + follow).map((p) => p.text.split('\n'))].flat();
-          const { found, totals } = readGroups(text.map((row) => readLine(row.slice(left))));
+          const { found, totals } = readGroups(text.map((row) => readLine(row.slice(left, right), loose)));
           if (found.length < MIN_GROUPS) continue;
           const implied = totals.length === 0 ? impliedTotal(found) : null;
           const before = readings.length;

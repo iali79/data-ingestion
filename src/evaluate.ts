@@ -4,7 +4,7 @@ import { diagnoseFiling, type FilingDiagnosis } from './diagnosis.js';
 import { diagnosisReport } from './diagnosis-report.js';
 import type { PeriodFigures } from './financials/derive.js';
 import { financialsPayload } from './financials/payload.js';
-import { downloadFiling } from './financials/task.js';
+import { downloadFiling } from './extraction.js';
 import { extractFilingFinancials, type FilingResult } from './pipeline/filing.js';
 import { countFigures, format, scorePeriods, type AnswerKey, type Score } from './score.js';
 
