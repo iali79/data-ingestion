@@ -1,614 +1,134 @@
 [
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=281903",
-    "symbol": "AGIC",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=281837",
-    "symbol": "AGL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=285565",
-    "symbol": "AHTM",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288019",
-    "symbol": "AKDHL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288440",
-    "symbol": "AKGL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=281927",
-    "symbol": "ALAC",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287163",
-    "symbol": "ANL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287575",
-    "symbol": "ARMG",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288434",
-    "symbol": "ARUJ",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287872",
-    "symbol": "ASHT",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288342",
-    "symbol": "ASTL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287938",
-    "symbol": "ATIL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288061",
-    "symbol": "ATRL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287601",
-    "symbol": "BAFL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287838",
-    "symbol": "BHAT",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287057",
-    "symbol": "BIFO",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287848",
-    "symbol": "BIPL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288230",
-    "symbol": "BNL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288174",
-    "symbol": "BOK",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230392",
-    "symbol": "CCM",
-    "reportType": "quarterly",
-    "periodEnded": "2024-03-31"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=253030",
-    "symbol": "CCM",
-    "reportType": "quarterly",
-    "periodEnded": "2024-03-31"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287962",
-    "symbol": "CCM",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288131",
-    "symbol": "CFL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288259",
-    "symbol": "CLOV",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287744",
-    "symbol": "CLVL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287873",
-    "symbol": "CPPL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287183",
-    "symbol": "DCL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288438",
-    "symbol": "DNCC",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288018",
-    "symbol": "EFERT",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288108",
-    "symbol": "EFUG",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288291",
-    "symbol": "EFUL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287842",
-    "symbol": "FASM",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287906",
-    "symbol": "FCCL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288386",
-    "symbol": "FCL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287306",
-    "symbol": "FIBLM",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287924",
-    "symbol": "FPJM",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=290081",
-    "symbol": "FSWL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288197",
-    "symbol": "GCWL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=284525",
-    "symbol": "GDL",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288272",
-    "symbol": "GDL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287682",
-    "symbol": "GEMMEL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288204",
-    "symbol": "GGL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=285226",
-    "symbol": "GSPM",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288134",
-    "symbol": "GTYR",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=285235",
-    "symbol": "GUSM",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288205",
-    "symbol": "GVGL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=286999",
-    "symbol": "GWLC",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288558",
-    "symbol": "HAEL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287688",
-    "symbol": "HAFL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288207",
-    "symbol": "HICL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=281917",
-    "symbol": "IBFL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288223",
-    "symbol": "IBFL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287094",
-    "symbol": "ICIBL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287876",
-    "symbol": "ICL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=284708",
-    "symbol": "IDEAL",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288414",
-    "symbol": "IMAGE",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=285048",
-    "symbol": "ISIL",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288195",
-    "symbol": "ISL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288249",
-    "symbol": "ITANZ",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=281828",
-    "symbol": "JSGCL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=280535",
-    "symbol": "JSML",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287964",
-    "symbol": "JUBS",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287549",
-    "symbol": "KOHE",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287915",
-    "symbol": "KOHTM",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287660",
-    "symbol": "KOIL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287216",
-    "symbol": "KSBP",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287974",
-    "symbol": "LPGL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=285321",
-    "symbol": "LSEVL",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288151",
-    "symbol": "MARI",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=286238",
-    "symbol": "MDTL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287698",
-    "symbol": "MEHT",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287998",
-    "symbol": "MFL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288168",
-    "symbol": "MUGHAL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287914",
-    "symbol": "NCML",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=282065",
-    "symbol": "OCTOPUS",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287812",
-    "symbol": "PABC",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=284671",
-    "symbol": "PACE",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=286320",
-    "symbol": "PACE",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288356",
-    "symbol": "PAKQATAR",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287820",
-    "symbol": "PAKT",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=285233",
-    "symbol": "PASM",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=277206",
-    "symbol": "PIAHCLA",
-    "reportType": "quarterly",
-    "periodEnded": "2025-03-31"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287534",
-    "symbol": "PIL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288270",
-    "symbol": "PINL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288180",
-    "symbol": "PIOC",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=277185",
-    "symbol": "PPVC",
-    "reportType": "quarterly",
-    "periodEnded": "2026-03-31"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=284225",
-    "symbol": "PPVC",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288350",
-    "symbol": "PQGTL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287567",
-    "symbol": "PREMA",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287823",
-    "symbol": "PTL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288360",
-    "symbol": "QTECH",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287669",
-    "symbol": "QUET",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288201",
-    "symbol": "RMPL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287666",
-    "symbol": "SCBPL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=285640",
-    "symbol": "SEL",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288282",
-    "symbol": "SEL",
-    "reportType": "quarterly",
-    "periodEnded": "2026-09-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=280496",
-    "symbol": "SHSML",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=284923",
-    "symbol": "SNAI",
-    "reportType": "annual",
-    "periodEnded": "2026"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=277946",
-    "symbol": "TCORP",
-    "reportType": "quarterly",
-    "periodEnded": "2026-03-31"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=280547",
-    "symbol": "TCORP",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=281991",
-    "symbol": "WAVES",
-    "reportType": "quarterly",
-    "periodEnded": "2026-06-30"
-  },
-  {
-    "url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=277056",
-    "symbol": "YOUW",
-    "reportType": "quarterly",
-    "periodEnded": "2026-03-31"
-  }
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=237932", "symbol": "786", "reportType": "annual", "periodEnded": "2024"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=186533", "symbol": "ABL", "reportType": "quarterly", "periodEnded": "2022-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=234621", "symbol": "ADAMS", "reportType": "quarterly", "periodEnded": "2024-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241572", "symbol": "AGIC", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=228733", "symbol": "AGL", "reportType": "annual", "periodEnded": "2023"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=234657", "symbol": "AGSML", "reportType": "quarterly", "periodEnded": "2024-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241155", "symbol": "AGTL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230862", "symbol": "AHTM", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241644", "symbol": "AIRLINK", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241713", "symbol": "AKDHL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230901", "symbol": "AKDSL", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=235900", "symbol": "ALAC", "reportType": "quarterly", "periodEnded": "2024-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241630", "symbol": "ARCTM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241202", "symbol": "ASHT", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=236016", "symbol": "ASIC", "reportType": "quarterly", "periodEnded": "2024-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230825", "symbol": "ASTM", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241490", "symbol": "ATRL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=226576", "symbol": "BAPL", "reportType": "quarterly", "periodEnded": "2023-12-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230725", "symbol": "BECO", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=211431", "symbol": "BELA", "reportType": "quarterly", "periodEnded": "2023-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=242010", "symbol": "BML", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241735", "symbol": "BNL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241804", "symbol": "BOP", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241991", "symbol": "BUXL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241250", "symbol": "CCM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230834", "symbol": "CENI", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=234607", "symbol": "CHAS", "reportType": "quarterly", "periodEnded": "2024-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241911", "symbol": "CPHL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241894", "symbol": "DAAG", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230778", "symbol": "DEL", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=240902", "symbol": "DINT", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241517", "symbol": "DWAE", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=234701", "symbol": "DWSM", "reportType": "quarterly", "periodEnded": "2024-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241783", "symbol": "DWTM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241745", "symbol": "EFUG", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241495", "symbol": "EPCL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=280501", "symbol": "EXIDE", "reportType": "quarterly", "periodEnded": "2026-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=240744", "symbol": "FANM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241599", "symbol": "FCCL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241938", "symbol": "FCSC", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241459", "symbol": "FDPL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241975", "symbol": "FEM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241191", "symbol": "FHAM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241678", "symbol": "FIL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241697", "symbol": "FNEL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241150", "symbol": "FPRM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241675", "symbol": "FSWL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241135", "symbol": "GAL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241815", "symbol": "GAMON", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=276382", "symbol": "GATI", "reportType": "quarterly", "periodEnded": "2026-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=264448", "symbol": "GCWL", "reportType": "quarterly", "periodEnded": "2025-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=240826", "symbol": "GEMPAPL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=194525", "symbol": "GGL", "reportType": "annual", "periodEnded": "3022"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241560", "symbol": "GSPM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241727", "symbol": "GTYR", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241570", "symbol": "GUSM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=239100", "symbol": "HAEL", "reportType": "annual", "periodEnded": "2024"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=212484", "symbol": "HINO", "reportType": "quarterly", "periodEnded": "2023-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230473", "symbol": "HINOON", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=251121", "symbol": "HIRAT", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241562", "symbol": "IBLHL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241402", "symbol": "ICCI", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=226098", "symbol": "IMAGE", "reportType": "quarterly", "periodEnded": "2023-12-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=276142", "symbol": "IML", "reportType": "quarterly", "periodEnded": "2026-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241689", "symbol": "INDU", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241940", "symbol": "INKL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=242531", "symbol": "ITTEFAQ", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241639", "symbol": "JATM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241156", "symbol": "JSGBETF", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241231", "symbol": "JUBS", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230938", "symbol": "JVDC", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241379", "symbol": "KAPCO", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=242074", "symbol": "KHTC", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241164", "symbol": "KHYT", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241752", "symbol": "KOHP", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241612", "symbol": "KOIL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241491", "symbol": "KOSM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=224547", "symbol": "KPUS", "reportType": "quarterly", "periodEnded": "2023-12-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=126414", "symbol": "KSTM", "reportType": "quarterly", "periodEnded": "2108-12-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=229700", "symbol": "LEUL", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241527", "symbol": "LPGL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=242930", "symbol": "LSEVL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=240844", "symbol": "MACFL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241342", "symbol": "MCB", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241480", "symbol": "MCBIM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287998", "symbol": "MFL", "reportType": "quarterly", "periodEnded": "2026-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=287763", "symbol": "MSCL", "reportType": "quarterly", "periodEnded": "2026-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230962", "symbol": "MSOT", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241403", "symbol": "MUREB", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=246858", "symbol": "MWMP", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=231095", "symbol": "NCML", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241837", "symbol": "NETSOL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230789", "symbol": "NEXT", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=231157", "symbol": "OBOY", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=240654", "symbol": "OML", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241806", "symbol": "OTSU", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288444", "symbol": "PAKL", "reportType": "quarterly", "periodEnded": "2026-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=288164", "symbol": "PAKRI", "reportType": "quarterly", "periodEnded": "2026-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241514", "symbol": "PASL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241565", "symbol": "PASM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=278481", "symbol": "PECO", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=253986", "symbol": "PIAHCLA", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=240903", "symbol": "PIM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241814", "symbol": "PKGI", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=231118", "symbol": "POML", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241357", "symbol": "PPP", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241485", "symbol": "PPVC", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=276159", "symbol": "PRET", "reportType": "quarterly", "periodEnded": "2026-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241183", "symbol": "PSX", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241858", "symbol": "QUET", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241198", "symbol": "QUICE", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241748", "symbol": "RICL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=250682", "symbol": "RUBY", "reportType": "annual", "periodEnded": "2024"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=289189", "symbol": "SARC", "reportType": "quarterly", "periodEnded": "2026-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=219468", "symbol": "SBL", "reportType": "quarterly", "periodEnded": "2023-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=242004", "symbol": "SEL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230889", "symbol": "SFL", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=226505", "symbol": "SGPL", "reportType": "quarterly", "periodEnded": "2023-12-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230942", "symbol": "SHNI", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=234603", "symbol": "SHSML", "reportType": "quarterly", "periodEnded": "2024-06-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241139", "symbol": "SINDM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=239330", "symbol": "SLGL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=275283", "symbol": "SLYT", "reportType": "quarterly", "periodEnded": "2026-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241469", "symbol": "SSOM", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241525", "symbol": "SUHJ", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241625", "symbol": "TOWL", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241451", "symbol": "TRG", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=230842", "symbol": "TSMF", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=232425", "symbol": "TSML", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=237891", "symbol": "UCAPM", "reportType": "quarterly", "periodEnded": "2024-03-31"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=241181", "symbol": "UVIC", "reportType": "quarterly", "periodEnded": "2024-09-30"},
+  {"url": "https://financials.psx.com.pk/lib/DownloadPDF.php?id=249109", "symbol": "ZTL", "reportType": "quarterly", "periodEnded": "2024-12-31"}
 ]

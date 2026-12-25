@@ -142,10 +142,10 @@ export function expandShortDates(text: string): string {
 
 /**
  * A header that prints its period as a month range: "April - June 2026", "Jan-Jun", "July 2025 to
- * June 2026" (C10). Banks print their interim profit and loss this way, with no "months ended".
+ * June 2026", "Jul-2025 to Sep-2025" (C10). Banks print their interim profit and loss this way, with no "months ended".
  */
 const MONTH_NAME = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
-const MONTH_RANGE = new RegExp(`\\b${MONTH_NAME}(?:\\s*,?\\s*(?:19|20)\\d{2})?\\s*(?:-|–|—|\\bto\\b)\\s*${MONTH_NAME}(?![a-z])`, 'iu');
+const MONTH_RANGE = new RegExp(`\\b${MONTH_NAME}(?:\\s*[,-]?\\s*(?:19|20)\\d{2})?\\s*(?:-|–|—|\\bto\\b)\\s*${MONTH_NAME}(?![a-z])`, 'iu');
 /**
  * C10 with days: "July 1 to September 30", "January 01 to March 31, 2025", "October 01 to 31st
  * March". The end day may precede its month ("to 30,September").
@@ -842,7 +842,7 @@ const DATING_LINE = /\b(?:for\s+the\b.*\bended|as\s+(?:at|on))\b.*(?:19|20)\d{2}
  * "Unaudited December 31, 2023 Note Rupees", "March 31, 2023 Rupees". Without this a header row
  * whose date cells also print the currency was read as a body row, and its dates were lost.
  */
-const HEADER_TOKEN = `(?:\\(?\\s*(?:notes?|(?:un-?)?audited|restated|rupees|rs\\.?|pkr)\\s*\\)?|${MONTH_NAME}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}|${MONTH_NAME},?\\s+(?:19|20)\\d{2}|(?:19|20)\\d{2})`;
+const HEADER_TOKEN = `(?:\\(?\\s*(?:notes?|(?:un-?)?audited|restated|rupees|rs\\.?|pkr)\\s*\\)?|${MONTH_NAME}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}|${MONTH_NAME}(?:,?\\s+|-)(?:19|20)\\d{2}|(?:19|20)\\d{2}|to\\b)`;
 const HEADER_SEQUENCE = new RegExp(`^(?:${HEADER_TOKEN}[\\s,]*)+$`, 'iu');
 
 /** Which grid column holds labels, which the note references, which values. */

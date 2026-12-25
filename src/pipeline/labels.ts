@@ -76,9 +76,9 @@ const sectionTotal = (section: 'operating' | 'investing' | 'financing'): RegExp 
 /**
  * Any caption that ends in a section's name, whatever verb leads to it ("utilized in", "outflows from",
  * "(used)/generated in", "flows towards") and whatever OCR or a wrapped line made of it ("used in)
- * operating activities", "nancing activities"). Position decides whether it is the total (closingTotals).
+ * operating activities", "nancing activities"), or named for continuing operations (IML): any discontinued part breaks F4. Position decides whether it is the total (closingTotals).
  */
-const SECTION_CAPTION = /^(.*?)\b(operating|investing|(?:fi)?nancing) ?act[a-z]{4,9}(?: (?:\( ?)?[a-z]{1,2}(?: ?\))?)?$/u;
+const SECTION_CAPTION = /^(.*?)\b(operating|investing|(?:fi)?nancing) ?act[a-z]{4,9}(?: (?:\( ?)?[a-z]{1,2}(?: ?\))?|(?: ?[-–] ?| )(?:from )?continuing(?: operations)?)?$/u;
 /** The words before the section's name say it is the net figure: "net cash", "total cash", and OCR's "not cash", "nel cash". */
 const NET_LEAD = /^(?:[a-z]{1,5} |net)c[a-z]{2}h/u;
 /** "increase", "decrease" and what OCR makes of them ("Decrase"). */
