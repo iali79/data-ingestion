@@ -33,19 +33,19 @@ const MIN_GROUPS = 3;
 /** A group's heading, matched at the start of a line. Order matters: the first that matches wins. */
 const HEADINGS: Array<[HolderGroup, RegExp]> = [
   ['ten_percent', /^(major )?(share ?holders?|holders?|persons?|shareholding|holding|members?)\b.{0,60}?\b(5|10|five|ten)(\.0+)?\s*(%|per ?cent)|^(share ?holders? )?(more than|10 ?%|5 ?%)/],
-  ['directors', /^(directors?\b|chief executive|ceo\b|c\.e\.o|spouses?\b)/],
+  ['directors', /^(directo(r|rs|s)\b(?! general)|chief executive|ceo\b|c\.e\.o|spouses?\b)/],
   ['sponsors', /^sponsors?\b/],
-  ['associated', /^(associated? (compan|under)|related part|holding compan|parent compan|undertakings? and related)/],
+  ['associated', /^(associate[ds]? (compan|under)|related part|holding compan|parent compan|undertakings? and related)/],
   ['executives', /^(executives?\b|employees\b)/],
   ['nit_icp', /^(nit\b|n\.i\.t|icp\b|national investment trust|investment corporation of pak|investmetn corporation)/],
-  ['government', /^(public sector|government( (of|institution|compan|bod|holding)|:?$)|federal government|state owned)/],
+  ['government', /^(public sector|govt\b|government( (of|institution|compan|bod|holding)|:?$)|federal government|state owned|president of (the islamic republic of )?pakistan|ministry of)/],
   ['banks', /^(banks?(,| &| and\b| dev| dfi|\/|$|\s*$)|commercial banks|development fin|financial institution|nbfcs?\b|nbfis?\b|dfis?\b|non[- ]banking|leasing compan)/],
   ['insurance', /^insurance compan(y|ies)\b(?!.*\b(ltd|limited)\b)|^takaful/],
-  ['funds', /^(modara?bas?\b(?!.*\b(ltd|limited)\b)|mutual funds?\b|provident funds? ?&|pension funds?$|investment funds?$)/],
+  ['funds', /^(m[ou]dara?bah?s?\b(?!.*\b(ltd|limited)\b)|mutu?al (& other |and other )?funds?\b|provident funds? ?&|(pension |investment )?funds?$)/],
   ['foreign', /^(foreign (compan|invest|share|entit|corp|institution)|foreigners?\b|foreingers?\b|non[- ]?residents?\b)/],
   ['public_foreign', /^((general )?public.{0,25}foreign|individuals?.{0,15}foreign)/],
   ['public', /^(general public|public\b|individuals?\b|local individuals?)/],
-  ['companies', /^(joint stock|other compan|companies\b|investment compan|corporate bod|private limited|public limited|limited compan)/],
+  ['companies', /^((others? - )?joint stock|other compan|companies\b|investment compan|corporate bod|private limited|public limited|limited compan)/],
   ['others', /^(others?\b|trusts?\b|charitable|co-?operative|miscellaneous|pension funds?|provident|gratuity|abandoned)/],
 ];
 const FOREIGN_LINE = /^(foreign(er)?s?|non[- ]?residents?)\b(?!.*(compan|invest|corp|institution))/;
@@ -53,7 +53,7 @@ const FOREIGN_LINE = /^(foreign(er)?s?|non[- ]?residents?)\b(?!.*(compan|invest|
 const LOCAL_COMPANIES = /^(joint stock|other compan)/;
 const LOCAL_LINE = /^(locals?|residents?|pakistani)\b/;
 /** The rest of a heading broken over two lines ("Banks, development finance institutions, non-banking / finance companies"). */
-const HEADING_REST = /^(financ|banking|institut|undertakings?\b|related\b|part(y|ies)\b|their\b|spouses?\b|minor\b|takaful|companies,)/;
+const HEADING_REST = /^(and )?(financ|banking|institut|undertakings?\b|related\b|part(y|ies)\b|their\b|spouses?\b|minor\b|takaful|companies,)/;
 const TOTAL_LINE = /^((grand|company) )?totals?\b/;
 const TITLE = /(pattern|categor(y|ies)|catagor(y|ies)|composition|classification) of (the )?(share ?hold|holding of shares)|pattern of holding|share ?holders?['’]? categor(y|ies)/gi;
 
@@ -108,7 +108,7 @@ function readLine(raw: string, loose = false): Line {
       words.push(token);
     }
   }
-  return { label: words.join(' ').toLowerCase().replace(/[’`]/g, "'").replace(/^[-*•:. ]+/, '').trim(), integers, percent };
+  return { label: words.join(' ').toLowerCase().replace(/[’`]/g, "'").replace(/^[-*•:.& ]+|^[a-z] ?[-:] ?(?=[a-z]{4})/g, '').replace(/^shares held by (the )?/, '').trim(), integers, percent };
 }
 
 interface Figure {
@@ -224,6 +224,9 @@ function readGroups(lines: Line[]): { found: Found[]; totals: number[] } {
 /** Printed percentages are rounded, or cut, to one to four places. */
 const agrees = (figure: Figure, total: number): boolean => figure.percent == null || Math.abs((figure.shares / total) * 100 - figure.percent) <= 0.06;
 
+/** More than this under a name the reader does not know, and the table would mislead rather than inform. */
+const MAX_UNNAMED = 0.05;
+
 /** The one choice of figure per group that makes `total`; null when none does, or two different ones do. */
 function balance(found: Found[], total: number): ShareholdingRow[] | null {
   const choices = found.map((f) => {
@@ -249,6 +252,8 @@ function balance(found: Found[], total: number): ShareholdingRow[] | null {
   };
   walk(0, total, []);
   if (solutions.length !== 1) return null;
+  const unnamed = solutions[0]!.reduce((sum, { shares }, i) => sum + (groupOf(found[i]!.heading) === null && !found[i]!.part ? shares : 0), 0);
+  if (unnamed > total * MAX_UNNAMED) return null;
 
   const rows = new Map<HolderGroup, ShareholdingRow>();
   for (const [i, { shares, holders }] of solutions[0]!.entries()) {

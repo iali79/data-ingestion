@@ -14,7 +14,10 @@ export interface EmployeeCount {
 
 const NUMBER = /\d{1,3}(?:,\d{2,3})+|\d+/g;
 const FACE_VALUE = /\b(?:of|@)\s*(?:rs|re|rupees|pkr)\.?\s*(\d{1,4}(?:\.\d{1,2})?)\s*(?:\/|-|=)*\s*(?:each|per share)?/i;
+/** No listed company is authorised for less: a smaller figure is a misread one. */
+const MIN_CAPITAL = 1_000_000;
 const UNITS = [1, 1_000, 1_000_000];
+const AMOUNTS_IN_THOUSANDS = /(rupees|\brs\.?|pkr|shares?)\s+(in\s+)?(['‘’`]\s*000|thousands?\b)/i;
 
 const integersIn = (text: string): number[] => (text.match(NUMBER) ?? []).map((n) => Number(n.replaceAll(',', '')));
 
@@ -35,15 +38,17 @@ export function readAuthorisedCapital(pages: ReadablePage[]): number | null {
       const text = block.join('\n')
         .replace(/\((?:[^()]*?20\d{2}\s*:?[^()]*?)\)/g, ' ')
         .replace(/\b\d{1,3}(?: \d{3}){2,}\b/g, (spaced) => spaced.replaceAll(' ', ''));
-      const total = sumOfClasses(text);
-      const sharesInThousands = /shares\s+in\s+['‘’`]?\s*000/i.test(text) ? 1_000 : 1;
-      if (total !== null) return total * sharesInThousands;
+      // The columns' own heading is above the row.
+      const inThousands = AMOUNTS_IN_THOUSANDS.test([...rows.slice(Math.max(0, i - 6), i), text].join('\n'));
+      const total = sumOfClasses(text, inThousands);
+      if (total !== null && total >= MIN_CAPITAL) return total;
     }
   }
   return null;
 }
 
-function sumOfClasses(text: string): number | null {
+/** When the amounts are in thousands and equal shares times face value as printed, the shares are in thousands too. */
+function sumOfClasses(text: string, inThousands: boolean): number | null {
   const faces = [...text.matchAll(new RegExp(FACE_VALUE, 'gi'))];
   if (faces.length === 0) return null;
   let total = 0;
@@ -59,7 +64,8 @@ function sumOfClasses(text: string): number | null {
       if (counts.length > 0) return null;
       continue;
     }
-    total += count * value;
+    const amount = count * value;
+    total += inThousands && amounts.includes(amount) ? amount * 1_000 : amount;
   }
   return total > 0 ? total : null;
 }

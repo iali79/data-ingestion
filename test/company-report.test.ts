@@ -118,6 +118,28 @@ describe('parseShareholding', () => {
 `)).toEqual({ directors: 5_000_000, public: 2_000_000, public_foreign: 500_000, foreign: 1_500_000, companies: 1_000_000 });
     });
 
+    it('names the holders by who they are, not by the first word', () => {
+      expect(groups(`
+  Categories of shareholders                          Holders        Shares held      Percentage
+  Government holding
+     Director General, Sample Department                   1           4,000,000         40.00
+  President of Pakistan                                    1           1,000,000         10.00
+  Directors, Chief Executive Officer
+  and minor children                                       4             500,000          5.00
+  Associated companies, undertakings
+  and related parties                                     12           2,500,000         25.00
+  Mutual & other funds                                     8             200,000          2.00
+  Shares held by the general public (local)              850           1,800,000         18.00
+  Total                                                  876          10,000,000        100.00
+`)).toEqual({ government: 5_000_000, directors: 500_000, associated: 2_500_000, funds: 200_000, public: 1_800_000 });
+    });
+
+    it('gives nothing when a large holder stands under a name it does not know', () => {
+      const unknown = (shares: string, rest: string) => PATTERN.replace('  Insurance companies                                      1             200,000 ', `  Holders of record elsewhere                             20 ${shares.padStart(19)} `).replace('2,000,000         20.00\n  Total', `${rest}\n  Total`);
+      expect(groups(unknown('200,000', '2,000,000         20.00'))).toMatchObject({ others: 200_000 });
+      expect(parseShareholding(pages(unknown('1,200,000', '1,000,000         10.00').replace('1,200,000          2.00', '1,200,000         12.00')))).toBeNull();
+    });
+
     it('counts the kinds listed under "Others" once', () => {
       expect(groups(`
   Categories of shareholders                          Holders        Shares held      Percentage
@@ -145,6 +167,15 @@ describe('readAuthorisedCapital', () => {
   it('returns rupees whatever unit the amounts are in', () => {
     expect(readAuthorisedCapital(pages('Authorised share capital\n40,000,000 (2025: 40,000,000) ordinary shares of Rs. 10 each      400,000     400,000\nIssued, subscribed'))).toBe(400_000_000);
     expect(readAuthorisedCapital(pages("Authorized Capital\n Number of shares in '000\n  2,000,000   2,000,000   Ordinary shares of Rs 10 each   20,000,000   20,000,000\n"))).toBe(20_000_000_000);
+  });
+
+  it('takes the unit from the heading above when the shares are in thousands as well', () => {
+    expect(readAuthorisedCapital(pages('                 Rupees in Thousands\nEQUITY AND LIABILITIES\nAuthorized share capital\n200,000 (2025: 200,000) ordinary shares of Rs. 10 each     2,000,000     2,000,000\nIssued'))).toBe(2_000_000_000);
+    expect(readAuthorisedCapital(pages("Authorized share capital\n   2025      2024           2025      2024\n  (Number of shares in     (Rupees in '000)\n   '000)\n  10,000     10,000   Ordinary shares of Rs 10 each     100,000     100,000\nIssued"))).toBe(100_000_000);
+  });
+
+  it('refuses a capital too small for a listed company', () => {
+    expect(readAuthorisedCapital(pages('Authorised share capital\n40,000 ordinary shares of Rs. 10 each      400,000     400,000\nIssued'))).toBeNull();
   });
 
   it('adds the classes of share', () => {
