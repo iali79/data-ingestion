@@ -4,7 +4,7 @@ import path from 'node:path';
 import { EXTRACTOR_VERSION, LIMITS, type ClaimedTask } from '../contract.js';
 import { diagnoseFiling, type FilingDiagnosis } from '../diagnosis.js';
 import { DocumentExtractionError, type ExtractionErrorCode } from '../errors.js';
-import { downloadDocument } from '../extraction.js';
+import { downloadFiling } from '../extraction.js';
 import { extractFilingFinancials, type FilingResult } from '../pipeline/filing.js';
 import type { PeriodFigures } from './derive.js';
 import { FINANCIALS_SCHEMA_VERSION, financialsPayload, type FinancialsPayload } from './payload.js';
@@ -62,9 +62,6 @@ export type FinancialsResult =
     })
   | (Envelope & { outcome: 'failed'; error: { code: ExtractionErrorCode; message: string } });
 
-/** Room after the index pointer for the padding some scanners append. */
-const FILE_END_BYTES = 2048;
-
 type StatementTask = Extract<ClaimedTask, { kind: 'financial_statement' }>;
 
 /** Never throws: any failure becomes a `failed` result with a code the API knows. */
@@ -92,41 +89,6 @@ export async function processFinancialsTask(task: StatementTask): Promise<Financ
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
-}
-
-/**
- * The filing's PDF. The financials portal answers some filings with an empty 200, with the words
- * "Requested File does not exist", or with a file cut short, for weeks or for good; PSX's data portal
- * keeps the same document under the same number, so that copy is read instead. Missing from both is a
- * failed download to retry later, not a document type that will never be readable.
- */
-export async function downloadFiling(sourceUrl: string): Promise<Buffer> {
-  const number = /^https:\/\/financials\.psx\.com\.pk\/lib\/DownloadPDF\.php\?id=(\d+)$/u.exec(sourceUrl)?.[1];
-  const refused: unknown[] = [];
-  let cutShort: Buffer | null = null;
-  for (const url of number ? [sourceUrl, `https://dps.psx.com.pk/download/document/${number}.pdf`] : [sourceUrl]) {
-    try {
-      const { buffer } = await downloadDocument(url);
-      if (buffer.subarray(0, 4).toString('ascii') === '%PDF') {
-        // A whole PDF ends with a pointer to its index. Without one it may still open, so it is kept
-        // for when the other copy is no better.
-        if (buffer.includes('startxref', -FILE_END_BYTES)) return buffer;
-        cutShort ??= buffer;
-      } else {
-        const missing = buffer.length === 0 || /^\s*Requested File does not exist/u.test(buffer.subarray(0, 100).toString('latin1'));
-        refused.push(missing
-          ? new DocumentExtractionError('download_failed', 'the portal has no file for this filing')
-          : new DocumentExtractionError('unsupported_type', 'the filing is not a PDF'));
-      }
-    } catch (error) {
-      refused.push(error);
-    }
-  }
-  if (cutShort) return cutShort;
-  // The second site's answer is why the filing could not be read at all, so it is reported too.
-  const [first, second] = refused;
-  if (second instanceof Error && first instanceof DocumentExtractionError) throw new DocumentExtractionError(first.code, `${first.message}; the data portal: ${second.message}`);
-  throw first;
 }
 
 /** What each stage did, for the admin panel's history. Labels and reasons only, never page text. */

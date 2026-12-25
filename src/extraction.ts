@@ -73,15 +73,47 @@ export async function downloadDocument(url: string): Promise<{ buffer: Buffer; c
   return { buffer: await readResponseWithLimit(response, MAX_DOCUMENT_BYTES), contentType: response.headers.get('content-type') };
 }
 
-export async function downloadAndExtractDocument(url: string, ocr: OcrPolicy = { mode: 'always' }): Promise<ExtractedDocument> {
-  const response = await fetchDocument(url);
-  const contentType = response.headers.get('content-type');
-  const declaredLength = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_DOCUMENT_BYTES) {
-    await response.body?.cancel();
-    throw new DocumentExtractionError('document_too_large', `document exceeds ${MAX_DOCUMENT_BYTES} bytes`);
+const FINANCIALS_PORTAL_FILE = /^https:\/\/financials\.psx\.com\.pk\/lib\/DownloadPDF\.php\?id=(\d+)$/u;
+/** Room after the index pointer for the padding some scanners append. */
+const FILE_END_BYTES = 2048;
+
+/**
+ * The filing's PDF. The financials portal answers some filings with an empty 200, with the words
+ * "Requested File does not exist", or with a file cut short, for weeks or for good; PSX's data portal
+ * keeps the same document under the same number, so that copy is read instead. Missing from both is a
+ * failed download to retry later, not a document type that will never be readable.
+ */
+export async function downloadFiling(sourceUrl: string): Promise<Buffer> {
+  const number = FINANCIALS_PORTAL_FILE.exec(sourceUrl)?.[1];
+  const refused: unknown[] = [];
+  let cutShort: Buffer | null = null;
+  for (const url of number ? [sourceUrl, `https://dps.psx.com.pk/download/document/${number}.pdf`] : [sourceUrl]) {
+    try {
+      const { buffer } = await downloadDocument(url);
+      if (buffer.subarray(0, 4).toString('ascii') === '%PDF') {
+        // A whole PDF ends with a pointer to its index. Without one it may still open, so it is kept
+        // for when the other copy is no better.
+        if (buffer.includes('startxref', -FILE_END_BYTES)) return buffer;
+        cutShort ??= buffer;
+      } else {
+        const missing = buffer.length === 0 || /^\s*Requested File does not exist/u.test(buffer.subarray(0, 100).toString('latin1'));
+        refused.push(missing
+          ? new DocumentExtractionError('download_failed', 'the portal has no file for this filing')
+          : new DocumentExtractionError('unsupported_type', 'the filing is not a PDF'));
+      }
+    } catch (error) {
+      refused.push(error);
+    }
   }
-  const buffer = await readResponseWithLimit(response, MAX_DOCUMENT_BYTES);
+  if (cutShort) return cutShort;
+  // The second site's answer is why the filing could not be read at all, so it is reported too.
+  const [first, second] = refused;
+  if (second instanceof Error && first instanceof DocumentExtractionError) throw new DocumentExtractionError(first.code, `${first.message}; the data portal: ${second.message}`);
+  throw first;
+}
+
+export async function downloadAndExtractDocument(url: string, ocr: OcrPolicy = { mode: 'always' }): Promise<ExtractedDocument> {
+  const { buffer, contentType } = FINANCIALS_PORTAL_FILE.test(url) ? { buffer: await downloadFiling(url), contentType: 'application/pdf' } : await downloadDocument(url);
   const document = await extractDocument(buffer, { url, contentType, ocr });
   document.source = { byteLength: buffer.byteLength, sha256: createHash('sha256').update(buffer).digest('hex') };
   return document;
