@@ -16,7 +16,7 @@ stored credentials. Any authentication failure is a bare `401`/`403`.
 ## 1. Claim a task — `POST /api/v1/internal/extraction/claim`
 
 ```json
-{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 25 }
+{ "kinds": ["financial_statement", "corporate_action_notice", "market_document", "company_report"], "extractorVersion": 26 }
 ```
 
 `200` with one task, or `{ "data": { "task": null } }` when there is nothing to do. Every
@@ -233,7 +233,7 @@ A `company_report` task is one annual report, read for the company itself. Its c
 
 ```json
 {
-  "schemaVersion": 1, "taskId": "9022", "leaseToken": "<64 hex>", "extractorVersion": 25, "outcome": "extracted",
+  "schemaVersion": 1, "taskId": "9022", "leaseToken": "<64 hex>", "extractorVersion": 26, "outcome": "extracted",
   "document": { "kind": "pdf", "contentType": "application/pdf", "method": "pdftotext", "pageCount": 180, "confidence": 0.85 },
   "companyReport": {
     "shareholding": {
