@@ -261,6 +261,8 @@ export class DocumentCorpus {
   }
 
   async obtain(sourceUrl: string, meta: { symbol?: string | null; siteHost?: string | null } = {}, ocr: OcrPolicy = { mode: 'always' }): Promise<ExtractedDocument> {
+    // Saved text has no table cells, and text with them is not what other readers of the notice expect.
+    if (ocr.mode === 'cells') return downloadAndExtractDocument(sourceUrl, ocr, meta.siteHost ?? null);
     const saved = await this.load(sourceUrl).catch(() => null);
     // Saved text whose scanned pages were skipped is only good enough if this caller agrees they
     // are not needed; otherwise extract again, this time with OCR.

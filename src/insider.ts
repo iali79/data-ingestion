@@ -18,6 +18,12 @@
  * is dropped, never guessed. The ingest side checks every row again against the notice's publish date.
  */
 
+import type { OcrPolicy } from './extraction.js';
+import { CELL } from './ruled.js';
+
+/** A disclosure is a letter with one table, sometimes behind a covering letter. */
+export const DISCLOSURE_PAGES = { mode: 'cells', pages: 4 } as const satisfies OcrPolicy;
+
 export interface InsiderTransactionCandidate {
   /** Day of the trade, ISO. */
   date: string;
@@ -77,12 +83,12 @@ export function readDate(raw: string): string | null {
   return null;
 }
 
-const NATURE = /\b(buy|bought|purchase[ds]?|acquired|acquisition|sell|sold|sale|disposal|disposed|gift|transfer(?:red)?)\b/iu;
+const NATURE = /\b(buy|bought|purchase[ds]?|acquired|acquisition|sell|sold|sale|disposal|disposed|gift(?:ed)?|transfer(?:red)?|inherit(?:ance|ed))\b/iu;
 
 function natureOf(word: string): 'buy' | 'sell' | 'other' {
   const w = word.toLowerCase();
-  if (/^(buy|bought|purchase|purchased|purchases|acquired|acquisition)$/u.test(w)) return 'buy';
-  if (/^(sell|sold|sale|disposal|disposed)$/u.test(w)) return 'sell';
+  if (/^(buy|buyer|bought|purchase|purchased|purchases|acquired|acquisition)$/u.test(w)) return 'buy';
+  if (/^(sell|seller|sold|sale|disposal|disposed)$/u.test(w)) return 'sell';
   return 'other';
 }
 
@@ -109,7 +115,8 @@ function isHeaderLine(line: string): boolean {
 const NUM = /-?\d[\d,]*(?:\.\d+)?%?/gu;
 
 function toNumber(raw: string): number | null {
-  const n = Number(raw.replace(/[,%]/gu, ''));
+  // "33,03": OCR reads the decimal point as a comma. Thousands are grouped by three.
+  const n = Number(raw.replace(/^(\d+),(\d{1,2})$/u, '$1.$2').replace(/[,%]/gu, ''));
   return Number.isFinite(n) ? n : null;
 }
 
@@ -145,6 +152,200 @@ export function readableTableLine(line: string): string {
 }
 
 export function parseInsiderDisclosure(text: string, options: { publishedAt?: Date; ocr?: boolean } = {}): InsiderTransactionCandidate[] {
+  const lines = text.split(/\r?\n|\f/u);
+  const letter = lines.filter((line) => !line.startsWith(CELL)).join('\n');
+  // A ruled table's own cells are certain about which figure is which; the letter's spacing is not.
+  const ruled = parseCells(lines.filter((line) => line.startsWith(CELL)).map((line) => line.split(CELL).slice(1, -1).map((cell) => cell.trim())), letter)
+    .filter((t) => plausible(t, options.publishedAt));
+  if (ruled.length > 0) return ruled;
+  const spaced = parseSpacedTable(letter, options);
+  if (spaced.length > 0) return spaced;
+  return [parseListed(letter) ?? parseSentence(letter)].filter((t) => t !== null).filter((t) => plausible(t, options.publishedAt));
+}
+
+type Column = 'person' | 'form' | 'market' | 'date' | 'nature' | 'quantity' | 'rate' | 'holding' | 'percent';
+
+/** What a column title names, or null for a serial number, a remark or an amount. */
+function columnOf(title: string): Column | null {
+  const t = title.replace(/\s+/gu, ' ');
+  if (/percent|%/iu.test(t)) return 'percent';
+  if (/cumulative|holding(?!\s+(?:period|company))|balance|after/iu.test(t)) return 'holding';
+  if (/amount|consideration|period/iu.test(t)) return null;
+  if (/\brate\b|price/iu.test(t)) return 'rate';
+  if (/nature|buy\s*\/\s*sell/iu.test(t)) return 'nature';
+  if (/\bdate/iu.test(t)) return 'date';
+  if (/\bform\b|certificate\s*\(?s?|physical/iu.test(t) && !/^no/iu.test(t)) return 'form';
+  if (/market/iu.test(t)) return 'market';
+  if (/quantity|(?:no\.?|number|nos\.?)\s*(?:of|0f)?\s*shares?|^shares?(?:\s*\(s\))?$|shares?\s+(?:traded|purchased|sold|bought)/iu.test(t)) return 'quantity';
+  if (/name|person|description|designation|^(?:buyer|seller)$/iu.test(t)) return 'person';
+  return null;
+}
+
+/** A figure standing alone in its cell: "17,700", "Rs. 53.49", "42.30 (Average Price per Share)", "0,10" for 0.10. */
+function cellFigure(cell: string, decimal: boolean): number | null {
+  const text = cell.replace(/\([^)]*\)?/gu, ' ').replace(/\b(?:rs|pkr|avg|average|per\s+share|shares?)\b\.?|[=|/*'’\-–—]+(?=\s|$)|^[=|*'’]+/giu, ' ').replace(/(\d)\s+(?=[.,]\d)|([.,])\s+(?=\d)/gu, '$1$2').trim();
+  if (!/^\d[\d,.]*%?$/u.test(text)) return null;
+  const plain = text.replace(/%$/u, '').replace(/[.,]$/u, '');
+  if (decimal) {
+    // The last mark is the decimal point whichever way it was printed or read, unless it groups thousands.
+    const m = /^([\d.,]*?)[.,](\d{1,2}|\d{4,6})$/u.exec(plain);
+    if (m) return Number(`${m[1]!.replace(/[.,]/gu, '') || '0'}.${m[2]}`);
+    return /^\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^\d+(?:\.\d+)?$/u.test(plain) ? Number(plain.replace(/,/gu, '')) : null;
+  }
+  const whole = plain.replace(/\.0+$/u, '');
+  // Whole shares: digits, or groups of them. "1.5" or "12,34" is not a count that was read whole.
+  if (!/^\d+$|^\d{1,3}(?:[.,]\d{2,3})*[.,]\d{3}$/u.test(whole)) return null;
+  return Number(whole.replace(/[.,]/gu, ''));
+}
+
+/**
+ * The trades in a ruled table. A row counts only when it has a date, a nature and a whole number of
+ * shares in the columns titled so. Without readable titles the order every letter uses decides, and
+ * then only for rows whose figures fit it.
+ */
+function parseCells(table: string[][], letter: string): InsiderTransactionCandidate[] {
+  let columns: Array<Column | null> | null = null;
+  let width = 0;
+  let titled: string | null = null;
+  let last: { person: string; designation: string | null } | null = null;
+  const out: InsiderTransactionCandidate[] = [];
+  const stated = personInLetter(letter);
+  for (const cells of table) {
+    const titles = cells.map(columnOf);
+    if (!cells.some((cell) => readCellDate(cell) !== null)) {
+      // Titles can stand in two rows ("Details of Transactions" over its own columns): the fuller one counts.
+      if (titles.filter(Boolean).length >= 3 && titles.includes('quantity')) {
+        [columns, width] = [titles, cells.length];
+        // "Buyer", "Date of Purchase": a table all of one kind says so in a title instead of a column.
+        titled = titles.includes('nature') ? null : (cells.map((cell) => /\b(?:(buyer)|(seller)|(purchase|sale)s?)\b/iu.exec(cell)).find(Boolean)?.[0] ?? null);
+      }
+      continue;
+    }
+    // An empty cell at either end is the page's margin or a doubled outer rule.
+    const fitted = columns && cells.length === width ? columns : null;
+    const at = (column: Column) => (fitted ? cells[fitted.indexOf(column)] ?? '' : '');
+    const natureCell = (fitted && NATURE.exec(at('nature'))) || cells.map((cell) => (cell.length < 60 ? NATURE.exec(cell) : null)).find(Boolean) || null;
+    const date = readCellDate(at('date')) ?? cells.map(readCellDate).find((d) => d !== null) ?? null;
+    const nature = natureCell?.[1] ?? titled;
+    if (!nature || !date) continue;
+
+    let quantity: number | null;
+    let rate: number | null;
+    let holding: number | null = null;
+    let percent: number | null = null;
+    let confidence = 0.95;
+    if (fitted?.includes('quantity')) {
+      quantity = cellFigure(at('quantity'), false);
+      rate = cellFigure(at('rate'), true);
+      holding = cellFigure(at('holding'), false);
+      percent = cellFigure(at('percent'), true);
+    } else {
+      confidence = 0.8;
+      const figures = cells.filter((cell, i) => i > 0 && readCellDate(cell) === null && cellFigure(cell, true) !== null);
+      const [first, second] = figures;
+      if (first === undefined) continue;
+      // "Price | No. of shares": the first figure has a decimal point and the second does not.
+      const swapped = /[.,]\d{1,2}$|\.\d{4}$/u.test(first) && second !== undefined && cellFigure(second, false) !== null && !/[.]\d/u.test(second);
+      quantity = cellFigure(swapped ? second! : first, false);
+      rate = swapped ? cellFigure(first, true) : second !== undefined ? cellFigure(second, true) : null;
+      if (figures.length >= 4) [holding, percent] = [cellFigure(figures[2]!, false), cellFigure(figures[3]!, true)];
+    }
+    if (quantity === null || quantity <= 0) continue;
+
+    const nameCell = fitted?.includes('person') ? at('person') : (cells.find((cell) => !/electronic|physical|broker|through|market/iu.test(cell) && readCellDate(cell) === null && !NATURE.test(cell) && cleanName(tidyName(splitPerson(bracketRole(cell.replace(/^\d+[.)]?\s*/u, ''))).person))) ?? '');
+    const split = splitPerson(bracketRole(nameCell.replace(/[{\[]|\bf(?=(?:Executive|Director|Substantial|Non|Independent|Spouse|Chief)\b)/gu, '(').replace(/[}\]]/gu, ')').replace(/^\d+[.)]?\s*/u, '').replace(/^\(+(?=[A-Z])/u, '')), true);
+    const tidy = tidyName(split.person);
+    let who: { person: string; designation: string | null } | null = null;
+    if (cleanName(tidy)) who = { person: tidy, designation: split.designation };
+    else if (nameCell.replace(/[^A-Za-z]/gu, '').length < 4) {
+      // Several trades by one person print the name once; a table without a name column is about the person the letter names.
+      who = last ?? stated;
+      confidence = Math.min(confidence, 0.8);
+    }
+    if (!who) continue;
+    last = who;
+    const marketCell = fitted?.includes('market') ? at('market') : cells.join(' ');
+    out.push({
+      date,
+      ...who,
+      nature: natureOf(nature),
+      quantity,
+      rate: rate !== null && rate > 0 ? rate : null,
+      market: /\b(Ready|Futures?|NDM|Deal|Negotiated|Odd\s*lot|Block)\b/iu.exec(marketCell)?.[1]!.replace(/\s+/gu, ' ') ?? null,
+      cumulativeShares: holding,
+      cumulativePercent: percent !== null && percent <= 100 ? percent : null,
+      confidence,
+      sourceText: cells.filter(Boolean).join(' | ').slice(0, 300),
+    });
+  }
+  return out;
+}
+
+/** "Shahid Anwar - CEO" as "Shahid Anwar (CEO)", and the honorific's stop read as a comma put right. */
+function bracketRole(name: string): string {
+  return name.replace(/\b(Mrs?|Ms|Dr),/gu, '$1.').replace(/[—–]/gu, '-').replace(/^([^(]+?)\s*(?:[-–—,;:]\s*|\s)((?:Non[- ])?(?:Alternate|Executive|Independent|Chief|CEO|Director|Substantial|Spouse|Sponsor|Company Secretary)\b[^()]*)$/u, '$1 ($2)');
+}
+
+/** A date alone in its cell, also with its marks lost ("20240701") or its line broken ("2026-07- 14"). */
+function readCellDate(cell: string): string | null {
+  if (cell.length > 40) return null;
+  const text = cell.replace(/\s*([-/])\s*/gu, '$1').replace(/,(?=\d)/gu, ', ').replace(/^(\d{4})(\d{2})-?(\d{2})$/u, '$1-$2-$3').replace(/^(\d{4}-\d{2})(\d{2})$/u, '$1-$2');
+  return /\d/u.test(text) ? readDate(text) : null;
+}
+
+/** "... inform you that Syed Hyder Ali, Director of ... has bought": the one person a letter is about. */
+function personInLetter(letter: string): { person: string; designation: string | null } | null {
+  const text = letter.replace(/\s+/gu, ' ');
+  const NAME = String.raw`((?:M\/s\.?|Mrs?\.?|Ms\.?|Dr\.?|[A-Z])[A-Za-z.()&'’ ]{3,70}?)`;
+  const ROLE = String.raw`((?:an?\s+|the\s+|our\s+)?(?:[A-Za-z&-]+\s+){0,4}(?:Director|CEO|Officer|Executive|Shareholder|Chairman|Secretary|Sponsor|Advisor|Manager|Administrator|employee))`;
+  const m =
+    new RegExp(String.raw`(?:inform(?:ed)?(?:\s+you)?|notify(?:\s+you)?|advised?)\s+that\s+${NAME}\s*[,\-–—(]+\s*${ROLE}\b[^.]{0,160}?\b(?:has|have|had)\b`, 'u').exec(text) ??
+    new RegExp(String.raw`(?:executed|received|notified)\s+by\s+${NAME}\s*[,\-–—(]+\s*${ROLE}\b`, 'u').exec(text) ??
+    /()total\s+shareholding\s+of\s+((?:M\/s\.?|Mrs?\.?|Ms\.?|Dr\.?|[A-Z])[A-Za-z.()&'’ ]{3,70}?)\s+in\s+the\s+company/iu.exec(text)?.slice(1) ??
+    null;
+  if (Array.isArray(m) && m.length === 2) {
+    const person = tidyName(m[1]!.trim());
+    return cleanName(person) ? { person, designation: null } : null;
+  }
+  if (!m) return null;
+  const person = tidyName(m[1]!.trim());
+  return cleanName(person) ? { person, designation: m[2]!.replace(/^(?:an?|the)\s+/iu, '').trim() } : null;
+}
+
+const LISTED = {
+  date: /^\W*(?:trade\s+|transaction\s+)?date(?:\s+of\s+(?:trade|transaction))?\s*:?\s+(.+)$/iu,
+  quantity: /^\W*(?:number|no\.?|quantity)(?:\s*of\s*shares?)?\s*:?\s+([\d,]+)(?:\s+(?:ordinary\s+)?shares)?\s*$/iu,
+  rate: /^\W*(?:purchase\s+|sale\s+)?(?:price|rate)(?:\s+per\s+share)?\s*:?\s+(.+)$/iu,
+  nature: /^\W*nature\s+of\s+(?:the\s+)?transaction\s*:?\s+(.+)$/iu,
+} as const;
+
+/** One trade written as a list ("Number of Shares: 280,000", "Trade Date: August 25, 2022"), about the person the letter names. */
+function parseListed(letter: string): InsiderTransactionCandidate | null {
+  const lines = letter.split('\n').map((line) => line.replace(/[|\u25aa]/gu, ' ').replace(/\s+/gu, ' ').trim());
+  const found = (key: keyof typeof LISTED) => lines.map((line) => LISTED[key].exec(line)?.[1]).filter((v) => v !== undefined);
+  const [dates, quantities, rates, natures] = [found('date').map(readCellDate).filter((d) => d !== null), found('quantity'), found('rate'), found('nature')];
+  const who = personInLetter(letter);
+  const nature = natures.map((n) => NATURE.exec(n)?.[1]).find(Boolean);
+  const quantity = quantities[0] === undefined ? null : cellFigure(quantities[0], false);
+  // A form attached behind the letter repeats the list; a list that says two different things is not read.
+  if (!who || !nature || !quantity || new Set(dates).size !== 1 || new Set(quantities).size !== 1) return null;
+  const rate = rates[0] === undefined ? null : cellFigure(rates[0], true);
+  return { date: dates[0]!, ...who, nature: natureOf(nature), quantity, rate: rate || null, market: null, cumulativeShares: null, cumulativePercent: null, confidence: 0.85, sourceText: lines.filter((line) => Object.values(LISTED).some((key) => key.test(line))).join(' | ').slice(0, 300) };
+}
+
+/** One trade told in a sentence: "IGI Investments (Private) Limited has purchased 55,000 shares of ... on October 03, 2019 at the rate of Rs. 5,000 per share". */
+function parseSentence(letter: string): InsiderTransactionCandidate | null {
+  const text = letter.replace(/\s+/gu, ' ');
+  const m = /that\s+([A-Z][A-Za-z.()&'’ ]{3,70}?)(?:\s*[,–-]\s*[^.]{3,80}?)?\s+(?:has|have)\s+(purchased|bought|acquired|sold|disposed)\s+(?:of\s+)?([\d,]+)\s+(?:ordinary\s+)?shares\b[^.]{0,120}?\bon\s+([A-Z][a-z]+ \d{1,2}, ?20\d{2}|\d{1,2}[-/. ][A-Za-z\d]{1,9}[-/. ]20\d{2})[^.]{0,40}?(?:rate|price)\s+of\s+(?:Rs\.?|PKR)\s*([\d,.]*\d)/iu.exec(text);
+  if (!m) return null;
+  const split = splitPerson(bracketRole(m[1]!), true);
+  const person = tidyName(split.person);
+  const [quantity, date, rate] = [cellFigure(m[3]!, false), readCellDate(m[4]!), cellFigure(m[5]!, true)];
+  if (!cleanName(person) || !quantity || !date) return null;
+  return { date, person, designation: split.designation, nature: natureOf(m[2]!), quantity, rate, market: null, cumulativeShares: null, cumulativePercent: null, confidence: 0.8, sourceText: m[0].slice(0, 300) };
+}
+
+function parseSpacedTable(text: string, options: { publishedAt?: Date; ocr?: boolean }): InsiderTransactionCandidate[] {
   // Only OCR'd text: a text PDF's brackets are the company's own ("[formerly AGT Holdings]"), and
   // blanking them lost six HPL notices in the 2026-11-06 replay.
   const lines = text.split(/\r?\n|\f/u).map((line) => (options.ocr ? readableTableLine(line) : line));
@@ -216,7 +417,8 @@ export function parseInsiderDisclosure(text: string, options: { publishedAt?: Da
     const parsed = readRow(core, block, row, hasCumulative);
     if (parsed) out.push(parsed);
   });
-  let last: { person: string; designation: string | null } | null = null;
+  // A table without a name column is about the one person the letter names.
+  let last = personInLetter(text);
   const named: InsiderTransactionCandidate[] = [];
   for (const t of out) {
     if (t.person) {
@@ -404,10 +606,11 @@ export function cleanName(name: string): boolean {
 }
 
 /** "Mahmood Ahmad (Director)" -> person and designation; wrapped designations are rejoined. */
-export function splitPerson(raw: string): { person: string; designation: string | null } {
+export function splitPerson(raw: string, fromCell = false): { person: string; designation: string | null } {
   const cleaned = raw
     .split(/\s+/u)
-    .filter((word) => !COLUMN_WORDS.test(word))
+    // A name's own cell holds nothing of the next column, and "CDC - Trustee ..." is a holder's name.
+    .filter((word) => fromCell || !COLUMN_WORDS.test(word))
     .join(' ')
     .replace(/\s*\(\s*/gu, ' (')
     .replace(/\s*\)/gu, ')')

@@ -16,7 +16,7 @@ import { DOWNLOAD_MARKET_SOURCE, isMarketDataset, readMarketDocument, type Marke
 import { printsName, readAuthorisedCapital, readEmployees } from './company-facts.js';
 import { readHolders } from './holders.js';
 import { parseShareholding } from './shareholding.js';
-import { isInsiderDisclosureTitle, parseInsiderDisclosure } from './insider.js';
+import { DISCLOSURE_PAGES, isInsiderDisclosureTitle, parseInsiderDisclosure } from './insider.js';
 import { isPayoutNoticeTitle, parsePayoutNotice, PAYOUT_OCR } from './payout.js';
 import { DocumentExtractionError } from './errors.js';
 import { downloadAndExtractDocument, type ExtractedDocument, type OcrPolicy } from './extraction.js';
@@ -196,9 +196,10 @@ async function processNotice(
 ): Promise<ResultPayload> {
   let document: ExtractedDocument | null = null;
   const payoutNotice = isPayoutNoticeTitle(task.context.title);
+  const disclosure = isInsiderDisclosureTitle(task.context.title);
   if (task.sourceUrl) {
     const obtain = (url: string) =>
-      documents.obtain(url, { symbol: task.context.symbol }, payoutNotice ? PAYOUT_OCR : undefined).catch((error: unknown) => {
+      documents.obtain(url, { symbol: task.context.symbol }, payoutNotice ? PAYOUT_OCR : disclosure ? DISCLOSURE_PAGES : undefined).catch((error: unknown) => {
         if (error instanceof DocumentExtractionError && error.code === 'host_not_allowed') throw error;
         return null;
       });
@@ -226,7 +227,7 @@ async function processNotice(
       .slice(0, LIMITS.actions),
     meeting: document && isBoardMeetingTitle(task.context.title) ? toMeetingPayload(parseBoardMeeting(document.text)) : null,
     // A "Disclosure of Interest" notice carries a table of trades by directors and large holders.
-    ...(document && isInsiderDisclosureTitle(task.context.title)
+    ...(document && disclosure
       ? {
           insiderTransactions: parseInsiderDisclosure(document.text, { publishedAt: new Date(task.context.publishedAt), ocr: wasOcrd(document) })
             .slice(0, LIMITS.insiderRows)
