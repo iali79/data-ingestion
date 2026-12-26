@@ -204,15 +204,18 @@ function cellFigure(cell: string, decimal: boolean): number | null {
  * shares in the columns titled so. Without readable titles the order every letter uses decides, and
  * then only for rows whose figures fit it.
  */
-function parseCells(table: string[][], letter: string): { trades: InsiderTransactionCandidate[]; unread: boolean } {
+function parseCells(printedRows: string[][], letter: string): { trades: InsiderTransactionCandidate[]; unread: boolean } {
   let unread = false;
   let columns: Array<Column | null> | null = null;
   let width = 0;
   let titled: string | null = null;
   let last: { person: string; designation: string | null } | null = null;
   const out: InsiderTransactionCandidate[] = [];
+  /** Which printed table each trade came from. */
+  const tables: number[] = [];
+  let table = 0;
   const stated = personInLetter(letter);
-  for (const printed of table) {
+  for (const printed of printedRows) {
     // A margin or an untitled column makes a row wider than its titles: it sits where its date and nature do.
     const cells: string[] =
       Array.from({ length: columns ? Math.max(0, printed.length - width) + 1 : 0 }, (_, shift) => printed.slice(shift, shift + width)).find(
@@ -222,6 +225,7 @@ function parseCells(table: string[][], letter: string): { trades: InsiderTransac
     if (!cells.some((cell) => readCellDate(cell) !== null)) {
       // Titles can stand in two rows ("Details of Transactions" over its own columns): the fuller one counts.
       if (titles.filter(Boolean).length >= 3 && titles.includes('quantity')) {
+        table += 1;
         // The second column of share counts is the holding after the trade.
         const counts = titles.indexOf('quantity');
         [columns, width] = [titles.map((title, i) => (title === 'quantity' && i > counts && !titles.includes('holding') ? 'holding' : title)), cells.length];
@@ -279,6 +283,7 @@ function parseCells(table: string[][], letter: string): { trades: InsiderTransac
     if (!who) continue;
     last = who;
     const marketCell = fitted?.includes('market') ? at('market') : cells.join(' ');
+    tables.push(table);
     out.push({
       date,
       ...who,
@@ -292,9 +297,11 @@ function parseCells(table: string[][], letter: string): { trades: InsiderTransac
       sourceText: cells.filter(Boolean).join(' | ').slice(0, 300),
     });
   }
-  // A filing can hold the same table twice (the letter and its form). Two trades cannot leave the same holding.
-  const key = (t: InsiderTransactionCandidate) => JSON.stringify([t.person, t.date, t.nature, t.quantity, t.rate, t.cumulativeShares ?? `${t.cumulativePercent}%`]);
-  return { trades: out.filter((t, i) => (t.cumulativeShares === null && t.cumulativePercent === null) || out.findIndex((other) => key(other) === key(t)) === i), unread };
+  // A filing can hold the same table twice, the letter's and its form's. A trade repeated inside one table is
+  // another trade: the form prints the final holding on every row, so nothing else tells them apart.
+  const key = (t: InsiderTransactionCandidate) => JSON.stringify([t.person, t.date, t.nature, t.quantity, t.rate]);
+  const repeated = (t: InsiderTransactionCandidate, i: number) => out.some((other, k) => k < i && tables[k]! < tables[i]! && key(other) === key(t));
+  return { trades: out.filter((t, i) => !repeated(t, i)), unread };
 }
 
 /** "Shahid Anwar - CEO" as "Shahid Anwar (CEO)", and the honorific's stop read as a comma put right. */

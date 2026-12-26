@@ -59,6 +59,11 @@ it('counts a table printed twice once, and fits a row with a margin cell to the 
   expect(read([TITLES, row(...trade), TITLES, row('', ...trade)])).toEqual([expect.objectContaining({ quantity: 356_050, rate: 7.1, cumulativeShares: 2_056_050 })]);
 });
 
+it('keeps two equal trades of one table', () => {
+  const trade = ['Sample Person (Executive)', 'CDC', 'Ready', '2025-10-17', 'BUY', '5', '8020.00', '125', '0.00'];
+  expect(read([TITLES, row('1', ...trade), row('2', ...trade)])).toHaveLength(2);
+});
+
 it('fits a row with a blank serial number and an untitled last column', () => {
   const titles = row('S.#', 'Name of Person', 'Date', 'Nature', 'No. of shares', 'Rate', 'Form of share certificates');
   const trades = read([titles, row('', 'Mr. Sample Nawaz — Alternate Director)', 'Oct 14, 2025', 'Purchased', '5,000', '355.2237', 'Electronic', 'Shares purchased from Market')]);
