@@ -200,7 +200,8 @@ async function processNotice(
   if (task.sourceUrl) {
     const obtain = (url: string) =>
       documents.obtain(url, { symbol: task.context.symbol }, payoutNotice ? PAYOUT_OCR : disclosure ? DISCLOSURE_PAGES : undefined).catch((error: unknown) => {
-        if (error instanceof DocumentExtractionError && error.code === 'host_not_allowed') throw error;
+        // A disclosure's title carries nothing: without its document the task has failed and is tried again.
+        if (disclosure || (error instanceof DocumentExtractionError && error.code === 'host_not_allowed')) throw error;
         return null;
       });
     // A notice filed as several scanned pages names them all; each is its own image.

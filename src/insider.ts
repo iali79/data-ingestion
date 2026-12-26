@@ -155,9 +155,10 @@ export function parseInsiderDisclosure(text: string, options: { publishedAt?: Da
   const lines = text.split(/\r?\n|\f/u);
   const letter = lines.filter((line) => !line.startsWith(CELL)).join('\n');
   // A ruled table's own cells are certain about which figure is which; the letter's spacing is not.
-  const ruled = parseCells(lines.filter((line) => line.startsWith(CELL)).map((line) => line.split(CELL).slice(1, -1).map((cell) => cell.trim())), letter)
-    .filter((t) => plausible(t, options.publishedAt));
-  if (ruled.length > 0) return ruled;
+  const { trades, unread } = parseCells(lines.filter((line) => line.startsWith(CELL)).map((line) => line.split(CELL).slice(1, -1).map((cell) => cell.trim())), letter);
+  const ruled = trades.filter((t) => plausible(t, options.publishedAt));
+  // A row whose count could not be read in its own cell must not be read from the page's spacing instead.
+  if (ruled.length > 0 || unread) return ruled;
   const spaced = parseSpacedTable(letter, options);
   if (spaced.length > 0) return spaced;
   return [parseListed(letter) ?? parseSentence(letter)].filter((t) => t !== null).filter((t) => plausible(t, options.publishedAt));
@@ -203,28 +204,39 @@ function cellFigure(cell: string, decimal: boolean): number | null {
  * shares in the columns titled so. Without readable titles the order every letter uses decides, and
  * then only for rows whose figures fit it.
  */
-function parseCells(table: string[][], letter: string): InsiderTransactionCandidate[] {
+function parseCells(printedRows: string[][], letter: string): { trades: InsiderTransactionCandidate[]; unread: boolean } {
+  let unread = false;
   let columns: Array<Column | null> | null = null;
   let width = 0;
   let titled: string | null = null;
   let last: { person: string; designation: string | null } | null = null;
   const out: InsiderTransactionCandidate[] = [];
+  /** Which printed table each trade came from. */
+  const tables: number[] = [];
+  let table = 0;
   const stated = personInLetter(letter);
-  for (const cells of table) {
+  for (const printed of printedRows) {
+    // A margin or an untitled column makes a row wider than its titles: it sits where its date and nature do.
+    const cells: string[] =
+      Array.from({ length: columns ? Math.max(0, printed.length - width) + 1 : 0 }, (_, shift) => printed.slice(shift, shift + width)).find(
+        (part) => readCellDate(part[columns!.indexOf('date')] ?? '') !== null && (titled !== null || NATURE.test(part[columns!.indexOf('nature')] ?? '')),
+      ) ?? printed;
     const titles = cells.map(columnOf);
     if (!cells.some((cell) => readCellDate(cell) !== null)) {
       // Titles can stand in two rows ("Details of Transactions" over its own columns): the fuller one counts.
       if (titles.filter(Boolean).length >= 3 && titles.includes('quantity')) {
-        [columns, width] = [titles, cells.length];
+        table += 1;
+        // The second column of share counts is the holding after the trade.
+        const counts = titles.indexOf('quantity');
+        [columns, width] = [titles.map((title, i) => (title === 'quantity' && i > counts && !titles.includes('holding') ? 'holding' : title)), cells.length];
         // "Buyer", "Date of Purchase": a table all of one kind says so in a title instead of a column.
         titled = titles.includes('nature') ? null : (cells.map((cell) => /\b(?:(buyer)|(seller)|(purchase|sale)s?)\b/iu.exec(cell)).find(Boolean)?.[0] ?? null);
       }
       continue;
     }
-    // An empty cell at either end is the page's margin or a doubled outer rule.
     const fitted = columns && cells.length === width ? columns : null;
     const at = (column: Column) => (fitted ? cells[fitted.indexOf(column)] ?? '' : '');
-    const natureCell = (fitted && NATURE.exec(at('nature'))) || cells.map((cell) => (cell.length < 60 ? NATURE.exec(cell) : null)).find(Boolean) || null;
+    const natureCell = (fitted && NATURE.exec(at('nature'))) || cells.map((cell) => (cell.length < 60 ? NATURE.exec(cell) : null)).find(Boolean) || (/^(rights?)\b/iu.exec(at('nature'))) || null;
     const date = readCellDate(at('date')) ?? cells.map(readCellDate).find((d) => d !== null) ?? null;
     const nature = natureCell?.[1] ?? titled;
     if (!nature || !date) continue;
@@ -241,7 +253,9 @@ function parseCells(table: string[][], letter: string): InsiderTransactionCandid
       percent = cellFigure(at('percent'), true);
     } else {
       confidence = 0.8;
-      const figures = cells.filter((cell, i) => i > 0 && readCellDate(cell) === null && cellFigure(cell, true) !== null);
+      // The first thing printed in a row, when it is a figure, is its serial number.
+      const serial = cells.findIndex(Boolean);
+      const figures = cells.filter((cell, i) => i > serial && readCellDate(cell) === null && cellFigure(cell, true) !== null);
       const [first, second] = figures;
       if (first === undefined) continue;
       // "Price | No. of shares": the first figure has a decimal point and the second does not.
@@ -250,7 +264,11 @@ function parseCells(table: string[][], letter: string): InsiderTransactionCandid
       rate = swapped ? cellFigure(first, true) : second !== undefined ? cellFigure(second, true) : null;
       if (figures.length >= 4) [holding, percent] = [cellFigure(figures[2]!, false), cellFigure(figures[3]!, true)];
     }
-    if (quantity === null || quantity <= 0) continue;
+    if (quantity === null || quantity <= 0) {
+      unread ||= fitted?.includes('quantity') === true && /\d/u.test(at('quantity'));
+      continue;
+    }
+    if (rate === quantity) rate = null;
 
     const nameCell = fitted?.includes('person') ? at('person') : (cells.find((cell) => !/electronic|physical|broker|through|market/iu.test(cell) && readCellDate(cell) === null && !NATURE.test(cell) && cleanName(tidyName(splitPerson(bracketRole(cell.replace(/^\d+[.)]?\s*/u, ''))).person))) ?? '');
     const split = splitPerson(bracketRole(nameCell.replace(/[{\[]|\bf(?=(?:Executive|Director|Substantial|Non|Independent|Spouse|Chief)\b)/gu, '(').replace(/[}\]]/gu, ')').replace(/^\d+[.)]?\s*/u, '').replace(/^\(+(?=[A-Z])/u, '')), true);
@@ -265,6 +283,7 @@ function parseCells(table: string[][], letter: string): InsiderTransactionCandid
     if (!who) continue;
     last = who;
     const marketCell = fitted?.includes('market') ? at('market') : cells.join(' ');
+    tables.push(table);
     out.push({
       date,
       ...who,
@@ -278,19 +297,28 @@ function parseCells(table: string[][], letter: string): InsiderTransactionCandid
       sourceText: cells.filter(Boolean).join(' | ').slice(0, 300),
     });
   }
-  return out;
+  // A filing can hold the same table twice, the letter's and its form's. A trade repeated inside one table is
+  // another trade: the form prints the final holding on every row, so nothing else tells them apart.
+  const key = (t: InsiderTransactionCandidate) => JSON.stringify([t.person, t.date, t.nature, t.quantity, t.rate]);
+  const repeated = (t: InsiderTransactionCandidate, i: number) => out.some((other, k) => k < i && tables[k]! < tables[i]! && key(other) === key(t));
+  return { trades: out.filter((t, i) => !repeated(t, i)), unread };
 }
 
 /** "Shahid Anwar - CEO" as "Shahid Anwar (CEO)", and the honorific's stop read as a comma put right. */
 function bracketRole(name: string): string {
-  return name.replace(/\b(Mrs?|Ms|Dr),/gu, '$1.').replace(/[—–]/gu, '-').replace(/^([^(]+?)\s*(?:[-–—,;:]\s*|\s)((?:Non[- ])?(?:Alternate|Executive|Independent|Chief|CEO|Director|Substantial|Spouse|Sponsor|Company Secretary)\b[^()]*)$/u, '$1 ($2)');
+  return name
+    // The form's narrow capitals come back with their first stroke as a letter of its own: "vWaqas", "jJamshed", "zZeshan".
+    .replace(/(?<![A-Za-z])(?:v(?=W)|([a-z])(?=[A-Z][a-z]))/gu, (stray, letter, at: number, all: string) => (letter && all[at + 1]!.toLowerCase() !== letter ? stray : ''))
+    .replace(/\b(Mrs?|Ms|Dr),/gu, '$1.').replace(/[—–]/gu, '-').replace(/^([^(]+?)\s*(?:[-–—,;:]\s*|\s)((?:Non[- ])?(?:Alternate|Executive|Independent|Chief|CEO|Director|Substantial|Spouse|Sponsor|Company Secretary)\b[^()]*)\)?$/u, '$1 ($2)');
 }
 
 /** A date alone in its cell, also with its marks lost ("20240701") or its line broken ("2026-07- 14"). */
 function readCellDate(cell: string): string | null {
   if (cell.length > 40) return null;
   const text = cell.replace(/\s*([-/])\s*/gu, '$1').replace(/,(?=\d)/gu, ', ').replace(/^(\d{4})(\d{2})-?(\d{2})$/u, '$1-$2-$3').replace(/^(\d{4}-\d{2})(\d{2})$/u, '$1-$2');
-  return /\d/u.test(text) ? readDate(text) : null;
+  // A narrow column breaks the year ("21.12.202 6").
+  const joined = text.replace(/\s+/gu, '');
+  return /\d/u.test(text) ? readDate(/^\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}$/u.test(joined) ? joined : text) : null;
 }
 
 /** "... inform you that Syed Hyder Ali, Director of ... has bought": the one person a letter is about. */
@@ -469,6 +497,10 @@ function readRow(core: string, block: string[], row: Row, hasCumulative: boolean
   // The rate has a decimal point; an integer rate is accepted when a fourth figure follows (cumulative shares)
   // or when the table has no cumulative columns for the second figure to be.
   let rateToken = figures[1] && (figures[1].raw.includes('.') || figures.length >= 4 || !hasCumulative) ? figures[1] : null;
+  // No share trades near this price; a whole number this large beside the count is another count.
+  if (rateToken && !rateToken.raw.includes('.') && rateToken.value > 100_000) return null;
+  // The count printed twice is not a price.
+  if (rateToken && rateToken.value === quantity.value) rateToken = null;
   const cumulative = figures.slice(rateToken ? 2 : 1);
   let cumShares = cumulative.find((n) => Number.isInteger(n.value) && n.value >= 0 && !n.raw.includes('.'));
   const cumPercent = [...cumulative].reverse().find((n) => n !== cumShares && n.value >= 0 && n.value <= 100);
