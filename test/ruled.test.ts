@@ -29,6 +29,12 @@ describe('a ruled table', () => {
     expect(rows[1]).toEqual({ top: 40, bottom: 70, edges: [10, 70, 130, 190] });
   });
 
+  it('counts a row under a doubled rule once', () => {
+    const image = table();
+    for (let x = 10; x <= 190; x += 1) image.data[46 * 220 + x] = 0;
+    expect(eraseRules(image, 1).rows.map((row) => row.bottom)).toEqual([40, 70]);
+  });
+
   it('is painted out while the figures touching it stay', () => {
     const image = table();
     draw(image, EIGHT, 74, 20);

@@ -122,7 +122,9 @@ export function eraseRules(image: GreyImage, scale: number): { image: GreyImage;
       .filter((x, k, all) => k === 0 || x - all[k - 1]! >= 8 * scale);
     if (edges.length >= 4) rows.push({ top: top.at, bottom: bottom.at, edges });
   }
-  return { image: { ...image, data }, rows };
+  // A thick or doubled rule is two levels a few pixels apart, and the row under it would be read twice.
+  const once = rows.filter((row, i) => !rows.some((other, k) => k > i && other.bottom === row.bottom && other.top - row.top < 8 * scale));
+  return { image: { ...image, data }, rows: once };
 }
 
 /** Enlarged `by` times with cubic interpolation, which keeps the edges of small type sharp. */

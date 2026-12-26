@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { DocumentExtractionError } from '../src/errors.js';
 import { parseInsiderDisclosure } from '../src/insider.js';
+import { processTask } from '../src/process.js';
 import { CELL } from '../src/ruled.js';
 
 const row = (...cells: string[]) => `${CELL}${cells.join(CELL)}${CELL}`;
@@ -52,6 +54,36 @@ describe('a ruled disclosure, read by its cells', () => {
   });
 });
 
+it('counts a table printed twice once, and fits a row with a margin cell to the titles', () => {
+  const trade = ['1', 'Sample Person (Executive)', 'CDC', 'Ready', '2025-10-17', 'BUY', '356,050', '7.10', '2,056,050', '1.38'];
+  expect(read([TITLES, row(...trade), TITLES, row('', ...trade)])).toEqual([expect.objectContaining({ quantity: 356_050, rate: 7.1, cumulativeShares: 2_056_050 })]);
+});
+
+describe('what a scan does to a cell', () => {
+  const cells = (name: string, date: string, shares: string) => row('1', name, 'CDC', 'Ready', date, 'BUY', shares, '13.05', '300005', '0.09');
+
+  it('drops the stray first stroke of a capital', () => {
+    const names = ['Sample vWarraich (Independent Director)', 'jJane Sample (Executive)', 'Sample zZeshan (Executive)'];
+    expect(read([TITLES, ...names.map((name) => cells(name, '2025-10-17', '15000'))]).map((t) => t.person)).toEqual(['Sample Warraich', 'Jane Sample', 'Sample Zeshan']);
+  });
+
+  it('joins a year broken by a narrow column', () => {
+    expect(read([TITLES, cells('Sample Person (Executive)', '16.10.202 5', '15000')])[0]?.date).toBe('2025-10-16');
+  });
+
+  it('does not look for a badly read count elsewhere on the page', () => {
+    const letter = 'Nature    No. of Shares   Rate\nSample Person   CDC   Ready   17-10-2025   Buy   4 584   13.05';
+    expect(read([letter])).toHaveLength(1);
+    expect(read([letter, TITLES, cells('Sample Person (Executive)', '2025-10-17', '4L,584')])).toEqual([]);
+  });
+
+  it('takes the second column of share counts as the holding', () => {
+    const titles = row('Name of person', 'Date', 'Nature', 'No. of Shares', 'Rate', 'Number of Shares', 'Percentage');
+    const [trade] = read([titles, row('Sample Person', '16-10-25', 'Sale', '300,000', '7.74', '1,756,050', '1.182')]);
+    expect(trade).toMatchObject({ quantity: 300_000, cumulativeShares: 1_756_050 });
+  });
+});
+
 describe('a disclosure without a table', () => {
   it('reads one trade written as a list', () => {
     const trades = read(
@@ -69,4 +101,13 @@ describe('a disclosure without a table', () => {
     const trades = read(['Please be informed that Example Investments (Private) Limited has purchased 55,000 Shares of Sample Foods Limited on', 'October 03, 2019 at the rate of Rs. 5,000 per share.'], '2019-10-15');
     expect(trades).toEqual([expect.objectContaining({ date: '2019-10-03', person: 'Example Investments (Private) Limited', nature: 'buy', quantity: 55_000, rate: 5000 })]);
   });
+});
+
+it('fails a disclosure whose document could not be downloaded, so it is tried again', async () => {
+  const task = {
+    kind: 'corporate_action_notice', id: '1', leaseToken: 'x'.repeat(64), sourceUrl: 'https://dps.psx.com.pk/download/document/1.pdf',
+    context: { symbol: 'ABC', instrumentId: '1', publishedAt: '2025-10-20T00:00:00Z', title: 'Disclosure of Interest by a Director' },
+  } as never;
+  const result = await processTask(task, { obtain: async () => { throw new DocumentExtractionError('download_failed', 'timed out'); } });
+  expect(result).toMatchObject({ outcome: 'failed', error: { code: 'download_failed' } });
 });
