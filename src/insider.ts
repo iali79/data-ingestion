@@ -213,9 +213,11 @@ function parseCells(table: string[][], letter: string): { trades: InsiderTransac
   const out: InsiderTransactionCandidate[] = [];
   const stated = personInLetter(letter);
   for (const printed of table) {
-    let cells = printed;
-    // An empty cell beyond the titles, at either end, is the page's margin or a doubled outer rule.
-    while (columns && cells.length > width && (cells[0] === '' || cells.at(-1) === '')) cells = cells[0] === '' ? cells.slice(1) : cells.slice(0, -1);
+    // A margin or an untitled column makes a row wider than its titles: it sits where its date and nature do.
+    const cells: string[] =
+      Array.from({ length: columns ? Math.max(0, printed.length - width) + 1 : 0 }, (_, shift) => printed.slice(shift, shift + width)).find(
+        (part) => readCellDate(part[columns!.indexOf('date')] ?? '') !== null && (titled !== null || NATURE.test(part[columns!.indexOf('nature')] ?? '')),
+      ) ?? printed;
     const titles = cells.map(columnOf);
     if (!cells.some((cell) => readCellDate(cell) !== null)) {
       // Titles can stand in two rows ("Details of Transactions" over its own columns): the fuller one counts.
@@ -300,7 +302,7 @@ function bracketRole(name: string): string {
   return name
     // The form's narrow capitals come back with their first stroke as a letter of its own: "vWaqas", "jJamshed", "zZeshan".
     .replace(/(?<![A-Za-z])(?:v(?=W)|([a-z])(?=[A-Z][a-z]))/gu, (stray, letter, at: number, all: string) => (letter && all[at + 1]!.toLowerCase() !== letter ? stray : ''))
-    .replace(/\b(Mrs?|Ms|Dr),/gu, '$1.').replace(/[—–]/gu, '-').replace(/^([^(]+?)\s*(?:[-–—,;:]\s*|\s)((?:Non[- ])?(?:Alternate|Executive|Independent|Chief|CEO|Director|Substantial|Spouse|Sponsor|Company Secretary)\b[^()]*)$/u, '$1 ($2)');
+    .replace(/\b(Mrs?|Ms|Dr),/gu, '$1.').replace(/[—–]/gu, '-').replace(/^([^(]+?)\s*(?:[-–—,;:]\s*|\s)((?:Non[- ])?(?:Alternate|Executive|Independent|Chief|CEO|Director|Substantial|Spouse|Sponsor|Company Secretary)\b[^()]*)\)?$/u, '$1 ($2)');
 }
 
 /** A date alone in its cell, also with its marks lost ("20240701") or its line broken ("2026-07- 14"). */

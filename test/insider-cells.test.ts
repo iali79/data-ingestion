@@ -59,12 +59,18 @@ it('counts a table printed twice once, and fits a row with a margin cell to the 
   expect(read([TITLES, row(...trade), TITLES, row('', ...trade)])).toEqual([expect.objectContaining({ quantity: 356_050, rate: 7.1, cumulativeShares: 2_056_050 })]);
 });
 
+it('fits a row with a blank serial number and an untitled last column', () => {
+  const titles = row('S.#', 'Name of Person', 'Date', 'Nature', 'No. of shares', 'Rate', 'Form of share certificates');
+  const trades = read([titles, row('', 'Mr. Sample Nawaz — Alternate Director)', 'Oct 14, 2025', 'Purchased', '5,000', '355.2237', 'Electronic', 'Shares purchased from Market')]);
+  expect(trades).toEqual([expect.objectContaining({ person: 'Mr. Sample Nawaz', designation: 'Alternate Director', quantity: 5000, rate: 355.2237 })]);
+});
+
 describe('what a scan does to a cell', () => {
   const cells = (name: string, date: string, shares: string) => row('1', name, 'CDC', 'Ready', date, 'BUY', shares, '13.05', '300005', '0.09');
 
   it('drops the stray first stroke of a capital', () => {
-    const names = ['Sample vWarraich (Independent Director)', 'jJane Sample (Executive)', 'Sample zZeshan (Executive)'];
-    expect(read([TITLES, ...names.map((name) => cells(name, '2025-10-17', '15000'))]).map((t) => t.person)).toEqual(['Sample Warraich', 'Jane Sample', 'Sample Zeshan']);
+    const names = ['Sample vWarraich (Independent Director)', 'jJane Sample (Executive)', 'Sample zZeshan (Executive)', 'Mr. Sample Nawaz — Alternate Director)'];
+    expect(read([TITLES, ...names.map((name) => cells(name, '2025-10-17', '15000'))]).map((t) => t.person)).toEqual(['Sample Warraich', 'Jane Sample', 'Sample Zeshan', 'Mr. Sample Nawaz']);
   });
 
   it('joins a year broken by a narrow column', () => {
