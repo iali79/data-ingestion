@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { DocumentExtractionError } from './errors.js';
 import { fetchDocument } from './http.js';
+import { CELL, cellSheet, cellText, enlarge, eraseRules, formFigure, GAP, readPgm, writePgm, type Cell, type GreyImage, type OcrWord } from './ruled.js';
 
 export type DocumentKind = 'pdf' | 'image' | 'html' | 'text' | 'csv' | 'spreadsheet' | 'unsupported';
 
@@ -39,11 +40,14 @@ export interface ExtractedDocument {
  * - `leading`: only sparse pages among the first `pages`. A results notice is a one- or two-page
  *   covering letter (entitlements, book closure) followed by 10 to 40 pages of statements; the
  *   letter is all a payout is read from, so the statements are not OCR'd.
+ * - `cells`: the first `pages` pages, with every ruled table row added after the page's text as one
+ *   line of cells (src/ruled.ts). A disclosure of interest is one such table.
  */
 export type OcrPolicy =
   | { mode: 'always' }
   | { mode: 'if-needed'; needsOcr: (document: ExtractedDocument) => boolean }
-  | { mode: 'leading'; pages: number };
+  | { mode: 'leading'; pages: number }
+  | { mode: 'cells'; pages: number };
 
 /** Whether a document's first `pages` pages carry text (native or OCR'd), so `leading` OCR has nothing left to do. */
 export function leadingPagesRead(document: ExtractedDocument, pages: number): boolean {
@@ -127,6 +131,7 @@ export async function extractDocument(
   if (kind === 'unsupported') {
     throw new DocumentExtractionError('unsupported_type', 'unsupported document type');
   }
+  if (options.ocr?.mode === 'cells' && (kind === 'pdf' || kind === 'image')) return extractCells(buffer, kind, options.contentType ?? null, options.ocr.pages);
   if (kind === 'pdf') return extractPdf(buffer, options.contentType ?? null, options.ocr ?? { mode: 'always' });
   if (kind === 'image') return extractImage(buffer, extensionForKind(kind, options.url), options.contentType ?? null);
   if (kind === 'spreadsheet') return extractSpreadsheet(buffer, options.contentType ?? null);
@@ -273,6 +278,82 @@ async function ocrPdfPages(
 }
 
 /**
+ * A document read for its ruled tables: each page's text with its columns kept, then a line per table
+ * row with its cells apart (`CELL`). A page with its own text layer gives its own words; a scan or an
+ * image is read with the table's rules painted out, and the cells again on a sheet where they stand apart.
+ */
+async function extractCells(buffer: Buffer, kind: 'pdf' | 'image', contentType: string | null, limit: number): Promise<ExtractedDocument> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'report-cells-'));
+  try {
+    const source = path.join(dir, 'source');
+    await writeFile(source, buffer);
+    const native = kind === 'pdf' ? (await runCommand('pdftotext', ['-layout', '-l', String(limit), source, '-'])).stdout.split(/\f/u) : [];
+    const files = kind === 'pdf' ? await renderPdf(source, dir, limit) : [await greyPicture(source, dir)];
+    // A form is about 800 pixels wide; a page at 300 dpi has type three times its size.
+    const scale = kind === 'pdf' ? 3 : 1;
+    const pages: ExtractedPage[] = [];
+    for (const [index, file] of files.entries()) {
+      const { image, rows } = eraseRules(readPgm(await readFile(file)), scale);
+      const own = native[index]?.trim().length ?? 0;
+      if (own >= SPARSE_PAGE_CHARS) {
+        const words = rows.length > 0 ? await nativeWords(source, index + 1) : [];
+        const cells = rows.flatMap((row, i) => row.edges.slice(1).map((right, k) => ({ row: i, left: row.edges[k]!, right, top: row.top, bottom: row.bottom })));
+        pages.push({ pageNumber: index + 1, method: 'pdftotext', text: withCells(native[index]!, rows.length, cells, (cell) => cellText(cell, words, 0)), confidence: 0.85 });
+        continue;
+      }
+      const enlarged = scale === 1 ? 3 : 1;
+      const read = async (picture: GreyImage, name: string) => {
+        const out = path.join(dir, `${name}-${index}.pgm`);
+        await writeFile(out, writePgm(enlarge(picture, enlarged)));
+        return (await runCommand('tesseract', [out, 'stdout', '-l', 'eng', '--psm', '11', 'tsv'], COMMAND_TIMEOUT_MS, { OMP_THREAD_LIMIT: '1' })).stdout;
+      };
+      const page = layoutFromTsv(await read(image, 'page'));
+      let text = page.text;
+      if (rows.length > 0) {
+        const { sheet, cells } = cellSheet(image, rows, scale);
+        const words = tsvWords(await read(sheet, 'cells')).map((w) => ({ text: w.text, left: w.left / enlarged, top: w.top / enlarged, width: w.width / enlarged, height: w.height / enlarged }));
+        text = withCells(text, rows.length, cells, (cell) => (scale === 1 ? formFigure(sheet, cell) : null) ?? cellText(cell, words, GAP * scale));
+      }
+      pages.push({ pageNumber: index + 1, method: 'tesseract', text, confidence: page.confidence });
+    }
+    return { kind, method: 'cells', contentType, text: pages.map((page) => page.text).join('\f'), confidence: averageConfidence(pages), pages };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+function withCells(text: string, rows: number, cells: Cell[], read: (cell: Cell) => string): string {
+  const lines = Array.from({ length: rows }, (_, row) => cells.filter((cell) => cell.row === row).map(read));
+  return [text, ...lines.filter((line) => line.some(Boolean)).map((line) => `${CELL}${line.join(CELL)}${CELL}`)].join('\n');
+}
+
+async function renderPdf(pdf: string, dir: string, limit: number): Promise<string[]> {
+  await runCommand('pdftoppm', ['-l', String(limit), '-gray', '-r', '300', pdf, path.join(dir, 'page')]);
+  const files = (await readdir(dir)).filter((file) => /^page-\d+\.pgm$/u.test(file));
+  return files.sort((a, b) => Number(/\d+/u.exec(a)![0]) - Number(/\d+/u.exec(b)![0])).map((file) => path.join(dir, file));
+}
+
+/** An image as an 8-bit grey PGM on white. */
+async function greyPicture(file: string, dir: string): Promise<string> {
+  const command = await imageMagickCommand();
+  if (!command) throw new DocumentExtractionError('extract_failed', 'ImageMagick is not installed');
+  const out = path.join(dir, 'picture.pgm');
+  await runCommand(command, [`${file}[0]`, '-background', 'white', '-alpha', 'remove', '-colorspace', 'Gray', '-depth', '8', `pgm:${out}`]);
+  return out;
+}
+
+/** The words of a page's own text layer and where they stand, in pixels at 300 dpi. */
+async function nativeWords(pdf: string, page: number): Promise<OcrWord[]> {
+  const { stdout } = await runCommand('pdftotext', ['-bbox', '-f', String(page), '-l', String(page), pdf, '-']);
+  const at = 300 / 72;
+  return [...stdout.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">([^<]*)<\/word>/gu)].map((m) => {
+    const [left, top, right, bottom] = m.slice(1, 5).map((v) => Number(v) * at) as [number, number, number, number];
+    const text = m[5]!.replace(/&lt;/gu, '<').replace(/&gt;/gu, '>').replace(/&quot;/gu, '"').replace(/&#39;|&apos;/gu, "'").replace(/&amp;/gu, '&');
+    return { text, left, top, width: right - left, height: bottom - top };
+  });
+}
+
+/**
  * An image document: PSX notices filed as scanned pages, and nothing else in practice. Most are PSX's
  * own e-form, a GIF about 800 pixels wide whose ruled table OCR reads badly at that size ("ANDLEES
  * [ausaR", a date run into the nature). Measured on 2026-11-06 against such a notice: enlarged three
@@ -333,6 +414,19 @@ export async function runTesseractLayout(file: string): Promise<{ text: string; 
   return layoutFromTsv(result.stdout);
 }
 
+/** The words of tesseract's TSV output with their boxes. */
+function tsvWords(tsv: string): Array<OcrWord & { confidence: number }> {
+  return tsv.split(/\r?\n/u).slice(1).flatMap((row) => {
+    const columns = row.split('\t');
+    // Level 5 is a word; the others are pages, blocks, paragraphs and lines.
+    if (columns.length < 12 || columns[0] !== '5') return [];
+    const text = columns.slice(11).join('\t').trim();
+    const [left, top, width, height, confidence] = columns.slice(6, 11).map(Number) as [number, number, number, number, number];
+    if (!text || ![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return [];
+    return [{ text, left, top, width, height, confidence: Number.isFinite(confidence) ? confidence : -1 }];
+  });
+}
+
 /**
  * Page text rebuilt from tesseract's word boxes. `--psm 11` reads a ruled table's words well but puts
  * each on a line of its own; here words whose middles sit within half a line height of each other
@@ -340,19 +434,9 @@ export async function runTesseractLayout(file: string): Promise<{ text: string; 
  * (one column per median character width). The insider parser reads a row by those columns.
  */
 export function layoutFromTsv(tsv: string): { text: string; confidence: number } {
-  const words: Array<{ text: string; left: number; width: number; height: number; mid: number }> = [];
-  const confidences: number[] = [];
-  for (const row of tsv.split(/\r?\n/u).slice(1)) {
-    const columns = row.split('\t');
-    // Level 5 is a word; the others are pages, blocks, paragraphs and lines.
-    if (columns.length < 12 || columns[0] !== '5') continue;
-    const text = columns.slice(11).join('\t').trim();
-    const [left, top, width, height] = columns.slice(6, 10).map(Number) as [number, number, number, number];
-    if (!text || ![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) continue;
-    const confidence = Number(columns[10]);
-    if (Number.isFinite(confidence) && confidence >= 0) confidences.push(confidence);
-    words.push({ text, left, width, height, mid: top + height / 2 });
-  }
+  const read = tsvWords(tsv);
+  const confidences = read.map((w) => w.confidence).filter((c) => c >= 0);
+  const words = read.map((w) => ({ ...w, mid: w.top + w.height / 2 }));
   if (words.length === 0) return { text: '', confidence: 0.2 };
   const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
   const lineHeight = median(words.map((w) => w.height));
