@@ -95,3 +95,26 @@ describe('parsePayoutNotice', () => {
     expect(parsePayoutNotice(text, { title: 'Financial Results for the Quater Ended' })).toBeNull();
   });
 });
+
+/** The wording of notices whose figures reached the site wrong (ARPL, SHSML, PAKT, UPFL, AGTL). */
+describe('figures a notice states about something else', () => {
+  it('does not take an interim marked as already paid for a Nil final', () => {
+    expect(cashAmount('- Final Nil % (Rs. Nil per share) - Interim 450% (Rs. 45/- Per Share) - Already paid (ii) Bonus Shares')).toMatchObject({ percent: null, perShare: null });
+    expect(cashAmount('- Final 200 % (Rs. 20/- per share) - Interim 250% (Rs. 25/- per share) - Already paid')).toMatchObject({ percent: 200, perShare: 20 });
+  });
+
+  it('keeps an interim that is the declaration itself', () => {
+    expect(cashAmount('- Final Nil % (Rs. Nil per share) - Interim 450% (Rs. 45/- Per Share) (ii) Bonus Shares')).toMatchObject({ percent: 450, perShare: 45 });
+  });
+
+  it.each([
+    ['A Final Cash Dividend for the year ended 30% September 2025 @ Rs. 6.00 per share i.e. 60 %.', 60],
+    ['Second interim Cash Dividend for the year ending on 31% December 2025 at Rs.30.00 per share i.e.300%.', 300],
+    ['of Rs. 331 - i.e., (3,310%) per ordinary share of Rs.10/- each (three months ended March 31%, 2025,', 3310],
+    ['A final cash dividend @ Rs.51.03 per share i.e. 1,020.58% has been approved', 1020.58],
+    ['interim cash dividend of 27,5% i.e. Rs. 2.75 per share', 27.5],
+    ['the declared dividend of 30% for June quarter', 30],
+  ])('reads the dividend in "%s"', (text, percent) => {
+    expect(cashAmount(text).percent).toBe(percent);
+  });
+});
