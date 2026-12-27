@@ -53,11 +53,12 @@ export function isPayoutNoticeTitle(title: string): boolean {
   return /\b(?:financial\s+results?|dividend|book\s+closure|closure\s+of\s+(?:share\s+transfer\s+)?books?|bonus|right\s+(?:shares?|issue)|entitlements?)\b/iu.test(title);
 }
 
-const NUMBER = String.raw`(\d{1,4}(?:[.,]\d{1,4})?)`;
+/** A comma before exactly three digits groups thousands ("3,310%"); any other is an OCR'd decimal point. */
+const NUMBER = String.raw`((?:[1-9]\d?,\d{3}|\d{1,4})(?:[.,]\d{1,4})?)`;
 const NIL = /^\W{0,6}(?:nil|none|no\b|n\/a|-{1,3}\s*nil|-{1,2}(?:\s|$))/iu;
 
 function toNumber(raw: string): number | null {
-  const value = Number(raw.replace(',', '.'));
+  const value = Number(raw.replace(/^([1-9]\d?),(\d{3})(?!\d)/u, '$1$2').replace(',', '.'));
   return Number.isFinite(value) && value >= 0 && value <= 10_000 ? value : null;
 }
 
@@ -67,6 +68,12 @@ function toNumber(raw: string): number | null {
  * "aready paid" as typed. Figures after it are not this declaration's.
  */
 const EARLIER = /\(?\s*\b(?:this\s+is\s+)?in\s+addition\s+to\b|\(\s*interim\b|\b(?:al?ready|aready)\s+(?:been\s+)?(?:paid|declared|announced|distributed)\b|\bpreviously\s+(?:paid|declared|announced)\b|\bearlier\s+(?:paid|declared)\b/iu;
+/** An interim labelled as paid after its own figure: "Interim 450% (Rs. 45/- Per Share) - Already paid". */
+const PAID_INTERIM = new RegExp(String.raw`\binterim\s+${NUMBER}\s*%\s*(?:\([^)]*\))?\s*[-–(]\s*(?:al?ready|aready)\s+(?:been\s+)?paid\b`, 'iu');
+const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
+/** OCR writes a date's "th" or "st" as "%": "30% September 2025", "March 31%, 2025". */
+const DAY_BEFORE_MONTH = new RegExp(String.raw`\b([0-3]?\d)%(?=\s*${MONTH}\s*,?\s*\d{4})`, 'giu');
+const DAY_AFTER_MONTH = new RegExp(String.raw`(\b${MONTH}\s+[0-3]?\d)%(?=\s*,?\s*\d{4})`, 'giu');
 /** "No dividend has been announced for the Second Quarter" (MCB, 2020). */
 const NO_DIVIDEND = /^\W{0,10}(?:no|nil)\b/iu;
 
@@ -84,8 +91,8 @@ function leadingPercent(fragment: string): number | null {
  */
 export function cashAmount(fragment: string): { percent: number | null; perShare: number | null; nil: boolean } {
   if (NO_DIVIDEND.test(fragment)) return { percent: 0, perShare: null, nil: true };
-  const cut = fragment.search(EARLIER);
-  const own = cut >= 0 ? fragment.slice(0, cut) : fragment;
+  const cuts = [fragment.search(EARLIER), fragment.search(PAID_INTERIM)].filter((at) => at >= 0);
+  const own = (cuts.length ? fragment.slice(0, Math.min(...cuts)) : fragment).replace(DAY_BEFORE_MONTH, '$1').replace(DAY_AFTER_MONTH, '$1');
   // OCR turns "27.5 percent" into "27-5 percent" and "(30%)" into "(30o)".
   const repaired = own.replace(/\b(\d{1,3})[-\u2013]\s?(\d{1,2})\s*(?=%|percent\b)/giu, '$1.$2').replace(/\((\d{1,4}(?:\.\d{1,2})?)\s*[o0]\)/giu, '($1%)');
   const percent = new RegExp(String.raw`${NUMBER}\s*(?:%|percent\b)`, 'iu').exec(repaired);
